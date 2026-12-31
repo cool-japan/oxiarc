@@ -35,10 +35,10 @@ A Pure Rust CLI tool for working with archive files. Supports listing, extractin
 ## Installation
 
 ```bash
-# From crates.io
+# From crates.io, compiled on your computer
 cargo install oxiarc-cli
 
-# With Homebrew
+# With Homebrew (macOS and Linux): the finished program
 brew install cool-japan/tap/oxiarc
 
 # Build from source
@@ -50,6 +50,10 @@ cargo install --path oxiarc-cli
 # Or run directly
 cargo run -p oxiarc-cli -- list archive.zip
 ```
+
+The [release page](https://github.com/cool-japan/oxiarc/releases) has the finished program for macOS (Apple silicon and
+Intel) and for Linux (x86_64 and aarch64), with man pages and shell completions. The one for Linux is static: it runs on
+every distribution, whatever its C library is.
 
 ## Shell Completions
 

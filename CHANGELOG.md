@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.5.0] - Unreleased
 
+### Added
+
+- The program `oxiarc` for macOS (arm64 and x86_64) and Linux (x86_64 and aarch64, static) is attached to each release on
+  GitHub from now on, and to 0.4.3 afterwards, with man pages and shell completions. `brew install cool-japan/tap/oxiarc`
+  installs it without compiling.
+
 ## [0.4.3] - 2026-12-31
 
 ### Security

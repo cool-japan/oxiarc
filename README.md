@@ -166,6 +166,15 @@ cargo install oxiarc-cli
 brew install cool-japan/tap/oxiarc
 ```
 
+This installs a finished program in seconds, on macOS and on Linux.
+
+### Download the program
+
+The [release page](https://github.com/cool-japan/oxiarc/releases) has the same program for macOS (Apple silicon and
+Intel) and for Linux (x86_64 and aarch64). The one for Linux is static: it runs on every distribution, whatever its C
+library is. Each archive also has the man pages and the completions for bash, zsh and fish; `SHA256SUMS.txt` has the
+checksums.
+
 ### Build from source
 
 ```bash
@@ -1141,8 +1150,9 @@ OxiArc is part of the COOLJAPAN ecosystem and follows strict development policie
    - Describe your changes clearly
    - Reference related issues
    - Ensure `cargo clippy --workspace --all-features --all-targets` and
-     `cargo nextest run --workspace --all-features` pass locally (this
-     project has no CI pipeline yet, so these checks are not automated)
+     `cargo nextest run --workspace --all-features` pass locally (these
+     checks are not automated: the only workflow, `release.yml`, builds the
+     program for the release page)
    - Wait for review from maintainers
 
 ### Code Style
