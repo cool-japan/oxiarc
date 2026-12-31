@@ -1,5 +1,5 @@
 
-# OxiArc - Development Roadmap (v0.4.3, 2026-12-31)
+# OxiArc - Development Roadmap (v0.5.0, Unreleased)
 
 ## Version History
 

@@ -1,4 +1,4 @@
-# oxiarc-png - Development Status (v0.4.3, 2026-12-31)
+# oxiarc-png - Development Status (v0.5.0, Unreleased)
 
 Part of the OxiArc P2/P3 program; see the root `TODO.md` section "Phase 8".
 

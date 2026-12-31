@@ -1,5 +1,5 @@
 
-# oxiarc-lzma - Development Status (v0.4.3, 2026-12-31)
+# oxiarc-lzma - Development Status (v0.5.0, Unreleased)
 
 ## XZ container (`oxiarc_lzma::xz`) — COMPLETE (new in 0.4.2)
 

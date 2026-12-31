@@ -7,7 +7,7 @@ Pure Rust implementation of LZ4 compression algorithm with LZ4-HC (High Compress
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
 ![Status](https://img.shields.io/badge/status-Stable-brightgreen)
 
-**Version: 0.4.3 (2026-12-31) | 178 tests passing (161 via nextest + 17 doctests, `--all-features`)**
+**Version: 0.5.0 (Unreleased) | 178 tests passing (161 via nextest + 17 doctests, `--all-features`)**
 
 ## Overview
 
@@ -158,10 +158,10 @@ The same pattern applies to `Lz4Decompressor`, `Lz4DictFrameEncoder`, and `Lz4Di
 ```toml
 [dependencies]
 # Default (no parallel)
-oxiarc-lz4 = "0.4.3"
+oxiarc-lz4 = "0.5.0"
 
 # With parallel compression
-oxiarc-lz4 = { version = "0.4.3", features = ["parallel"] }
+oxiarc-lz4 = { version = "0.5.0", features = ["parallel"] }
 ```
 
 ## Use Cases

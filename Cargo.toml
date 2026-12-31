@@ -32,7 +32,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.3"
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.85"
 license = "Apache-2.0"
@@ -45,29 +45,29 @@ categories = ["compression", "encoding"]
 
 [workspace.dependencies]
 # Internal crates
-oxiarc-core = { version = "0.4.3", path ="oxiarc-core" }
-oxiarc-deflate = { version = "0.4.3", path ="oxiarc-deflate" }
-oxiarc-lzhuf = { version = "0.4.3", path ="oxiarc-lzhuf" }
-oxiarc-lzw = { version = "0.4.3", path ="oxiarc-lzw" }
-oxiarc-lzma = { version = "0.4.3", path ="oxiarc-lzma" }
-oxiarc-bzip2 = { version = "0.4.3", path ="oxiarc-bzip2" }
-oxiarc-lz4 = { version = "0.4.3", path ="oxiarc-lz4" }
-oxiarc-zstd = { version = "0.4.3", path ="oxiarc-zstd" }
-oxiarc-snappy = { version = "0.4.3", path ="oxiarc-snappy" }
-oxiarc-brotli = { version = "0.4.3", path ="oxiarc-brotli" }
-oxiarc-archive = { version = "0.4.3", path ="oxiarc-archive" }
-oxiarc-szip = { version = "0.4.3", path = "oxiarc-szip" }
-oxiarc-http = { version = "0.4.3", path = "oxiarc-http" }
-oxiarc-png = { version = "0.4.3", path = "oxiarc-png" }
-oxiarc-jpeg = { version = "0.4.3", path = "oxiarc-jpeg" }
-oxiarc-tiff = { version = "0.4.3", path = "oxiarc-tiff" }
-oxiarc-image = { version = "0.4.3", path = "oxiarc-image" }
-oxiarc-flate2-compat = { version = "0.4.3", path = "oxiarc-flate2-compat" }
-oxiarc-miniz-compat = { version = "0.4.3", path = "oxiarc-miniz-compat" }
-oxiarc-snap-compat = { version = "0.4.3", path = "oxiarc-snap-compat" }
-oxiarc-lz4flex-compat = { version = "0.4.3", path = "oxiarc-lz4flex-compat" }
-oxiarc-zip-compat = { version = "0.4.3", path = "oxiarc-zip-compat" }
-oxiarc-tar-compat = { version = "0.4.3", path = "oxiarc-tar-compat" }
+oxiarc-core = { version = "0.5.0", path ="oxiarc-core" }
+oxiarc-deflate = { version = "0.5.0", path ="oxiarc-deflate" }
+oxiarc-lzhuf = { version = "0.5.0", path ="oxiarc-lzhuf" }
+oxiarc-lzw = { version = "0.5.0", path ="oxiarc-lzw" }
+oxiarc-lzma = { version = "0.5.0", path ="oxiarc-lzma" }
+oxiarc-bzip2 = { version = "0.5.0", path ="oxiarc-bzip2" }
+oxiarc-lz4 = { version = "0.5.0", path ="oxiarc-lz4" }
+oxiarc-zstd = { version = "0.5.0", path ="oxiarc-zstd" }
+oxiarc-snappy = { version = "0.5.0", path ="oxiarc-snappy" }
+oxiarc-brotli = { version = "0.5.0", path ="oxiarc-brotli" }
+oxiarc-archive = { version = "0.5.0", path ="oxiarc-archive" }
+oxiarc-szip = { version = "0.5.0", path = "oxiarc-szip" }
+oxiarc-http = { version = "0.5.0", path = "oxiarc-http" }
+oxiarc-png = { version = "0.5.0", path = "oxiarc-png" }
+oxiarc-jpeg = { version = "0.5.0", path = "oxiarc-jpeg" }
+oxiarc-tiff = { version = "0.5.0", path = "oxiarc-tiff" }
+oxiarc-image = { version = "0.5.0", path = "oxiarc-image" }
+oxiarc-flate2-compat = { version = "0.5.0", path = "oxiarc-flate2-compat" }
+oxiarc-miniz-compat = { version = "0.5.0", path = "oxiarc-miniz-compat" }
+oxiarc-snap-compat = { version = "0.5.0", path = "oxiarc-snap-compat" }
+oxiarc-lz4flex-compat = { version = "0.5.0", path = "oxiarc-lz4flex-compat" }
+oxiarc-zip-compat = { version = "0.5.0", path = "oxiarc-zip-compat" }
+oxiarc-tar-compat = { version = "0.5.0", path = "oxiarc-tar-compat" }
 
 # External dependencies
 thiserror = "2.0.28"

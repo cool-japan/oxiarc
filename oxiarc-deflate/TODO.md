@@ -1,5 +1,5 @@
 
-# oxiarc-deflate - Development Status (v0.4.3, 2026-12-31)
+# oxiarc-deflate - Development Status (v0.5.0, Unreleased)
 
 ## Completed Features (COMPLETE)
 
