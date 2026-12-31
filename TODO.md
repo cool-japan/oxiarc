@@ -31,6 +31,7 @@
 ## Next: 0.5.0
 
 - [ ] oxiarc-lzma: the levels 7 to 9 are many times slower than level 6 and compress worse (a TAR of sources with 7.4 MB: 22.8 % at level 6, 42.3 % at 7, 39.2 % at 8). `oxiarc -l best` uses level 6 until then.
+- [ ] oxiarc-lzma: level 6 is far behind `xz -6` (0.4.3, Apple M3, processor time). A TAR of sources with 5.5 MB: 5.7 s and 861,712 bytes, `xz -6 -T1` 1.5 s and 707,288 bytes. The time grows faster than the input: 20 MB of sources take 75 s in a Linux container. `-l fast` is near `xz -1`: 0.6 s and 1,081,572 bytes against 0.17 s and 899,420 bytes.
 - [ ] oxiarc-zstd: `compress`, `ZstdEncoder::new` and `ZstdWriter::new` only store the data, and `ZstdWriter` takes no level.
 - [ ] oxiarc-cli: `.lz4` and `.lzh` ignore `-l`.
 - [ ] oxiarc-cli: `list` and `extract -v` print control characters in names as they are, and a terminal obeys them. `list --json`, `test` and `info` do not.
