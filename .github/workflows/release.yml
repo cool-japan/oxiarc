@@ -1,0 +1,304 @@
+# Release Workflow for OxiArc
+# Builds the program `oxiarc` for macOS and Linux, tries it there, and attaches the archives and their
+# checksums to the release on GitHub. The Homebrew formula installs them.
+#
+# It runs when the tag of a version is pushed. The crates have to be on crates.io by then: the program
+# is built from the package `oxiarc-cli`, which has the Cargo.lock that the repository does not have.
+# A manual run does the same for an existing tag and replaces the files that the release has. A change
+# of this file on a development branch builds and tests the newest version, and uploads nothing.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+    # The two filters below do not apply to tags.
+    branches:
+      - '0.*'
+    paths:
+      - .github/workflows/release.yml
+
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag of a version that is on crates.io (e.g., v0.4.3)'
+        required: true
+        type: string
+
+env:
+  CARGO_TERM_COLOR: always
+  CRATE: oxiarc-cli
+  PROGRAM: oxiarc
+  # What the package was tested with. A newer one is not needed to build it.
+  RUST: '1.95.0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.decide.outputs.version }}
+      upload: ${{ steps.decide.outputs.upload }}
+    steps:
+      - name: Decide what to build, and whether to upload it
+        id: decide
+        env:
+          TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          # The versions on crates.io that are not yanked
+          versions() {
+            curl --fail --silent --show-error --retry 3 --user-agent "github.com/$GITHUB_REPOSITORY" \
+              "https://index.crates.io/${CRATE:0:2}/${CRATE:2:2}/$CRATE" | jq --raw-output 'select(.yanked | not).vers'
+          }
+          if [ -z "$TAG" ]; then
+            version=$(versions | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort --version-sort | tail -n 1)
+            upload=false
+          elif [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$TAG" || fail "there is no tag $TAG"
+            version=${TAG#v}
+            upload=true
+            # A new version can take a moment to appear.
+            for attempt in {1..10}; do
+              all=$(versions)
+              grep --quiet --line-regexp --fixed-strings "$version" <<< "$all" && break
+              [ "$attempt" -lt 10 ] || fail "$CRATE $version is not on crates.io: publish it, then run this again"
+              sleep 30
+            done
+          else
+            [ "$GITHUB_EVENT_NAME" = push ] || fail "$TAG is not the tag of a finished version"
+            echo "::notice::$TAG is not the tag of a finished version, so there is nothing to build"
+            version=
+            upload=false
+          fi
+          echo "version '$version', upload: $upload"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "upload=$upload" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: ${{ matrix.target }}
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          # Not on an Intel Mac: Rosetta runs the program.
+          - { target: x86_64-apple-darwin, os: macos-15 }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+    env:
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Install Rust
+        run: |
+          if ! command -v rustup; then
+            curl --proto '=https' --tlsv1.2 --fail --silent --show-error https://sh.rustup.rs |
+              sh -s -- -y --profile minimal --default-toolchain none
+            export PATH="$HOME/.cargo/bin:$PATH"
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
+          rustup toolchain install "$RUST" --profile minimal --target "$TARGET" --no-self-update
+
+      - name: Install the tools for musl
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes musl-tools
+
+      - name: Build
+        env:
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '1'
+          CARGO_PROFILE_RELEASE_LTO: 'true'
+          CARGO_PROFILE_RELEASE_STRIP: 'true'
+          RUSTFLAGS: ${{ runner.os == 'Linux' && '-C target-feature=+crt-static' || '' }}
+        run: cargo "+$RUST" install "$CRATE" --version "=$VERSION" --locked --target "$TARGET" --root build --no-track
+
+      - name: Check that the program needs no library (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          program=build/bin/$PROGRAM
+          file "$program"
+          ldd "$program" || true
+          # "static-pie" is a static program that can be loaded at any address.
+          file "$program" | grep -E 'statically linked|static-pie linked' || { echo "::error::not a static program"; exit 1; }
+          if readelf --wide --program-headers "$program" | grep INTERP || readelf --wide --dynamic "$program" | grep NEEDED; then
+            echo "::error::the program loads libraries"
+            exit 1
+          fi
+          LD_LIBRARY_PATH="/usr/lib/$(uname -m)-linux-gnu/" "$program" --version
+
+      - name: Check that the program needs only what macOS has (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          program=build/bin/$PROGRAM
+          file "$program"
+          otool -L "$program"
+          if otool -L "$program" | tail -n +2 | grep -vE '^[[:space:]]+(/usr/lib|/System/Library)/'; then
+            echo "::error::the program loads a library that macOS does not have"
+            exit 1
+          fi
+          if [ "$TARGET" = x86_64-apple-darwin ]; then
+            lipo "$program" -verify_arch x86_64
+            arch -x86_64 /usr/bin/true || sudo softwareupdate --install-rosetta --agree-to-license
+          else
+            lipo "$program" -verify_arch arm64
+          fi
+
+      - name: Try the program
+        run: |
+          PATH="$PWD/build/bin:$PATH"
+          cd "$(mktemp -d)"
+          is() { [ "$1" = "$2" ] || { echo "::error::expected '$2', got '$1'"; exit 1; }; }
+          is "$(oxiarc --version)" "oxiarc $VERSION"
+
+          mkdir -p in/folder
+          echo 'from the release page' > in/note.txt
+          seq 20000 > in/folder/numbers.txt
+          for format in zip tar lzh tar.gz tar.xz tar.bz2 tar.zst tar.lz4 tar.br tar.sz; do
+            oxiarc create "all.$format" in
+            oxiarc test "all.$format"
+            oxiarc extract "all.$format" --output "all-$format"
+            diff -r in "all-$format/in"
+          done
+          for format in gz xz bz2 zst lz4 br sz; do
+            oxiarc create "numbers.txt.$format" in/folder/numbers.txt
+            oxiarc test "numbers.txt.$format"
+            mkdir "one-$format"
+            oxiarc extract "numbers.txt.$format" --output "one-$format"
+            cmp in/folder/numbers.txt "one-$format/numbers.txt"
+          done
+
+          # The programs of the system read what it writes, and it reads what they write.
+          unzip -tq all.zip
+          mkdir system
+          tar -xzf all.tar.gz -C system
+          diff -r in system/in
+          gzip -dc numbers.txt.gz | cmp - in/folder/numbers.txt
+          bzip2 -dc numbers.txt.bz2 | cmp - in/folder/numbers.txt
+          tar -cjf theirs.tar.bz2 in
+          zip -qr theirs.zip in
+          for format in tar.bz2 zip; do
+            oxiarc extract "theirs.$format" --output "theirs-$format"
+            diff -r in "theirs-$format/in"
+          done
+
+          echo 'not an archive' > broken.zip
+          if oxiarc test broken.zip; then echo "::error::a broken archive passed the test"; exit 1; fi
+
+      - name: Pack
+        run: |
+          name=$PROGRAM-$VERSION-$TARGET
+          package=$(echo ~/.cargo/registry/src/*/"$CRATE-$VERSION")
+          program=build/bin/$PROGRAM
+          mkdir "$name" "$name/completions"
+          cp "$program" "$package/LICENSE" "$package/README.md" "$name"
+          "$program" man "$name/man"
+          "$program" completion bash > "$name/completions/oxiarc.bash"
+          "$program" completion zsh > "$name/completions/_oxiarc"
+          "$program" completion fish > "$name/completions/oxiarc.fish"
+          # The C library musl is a part of the static program, and its licence asks for its notice.
+          [ "$RUNNER_OS" != Linux ] || cp /usr/share/doc/musl-tools/copyright "$name/LICENSE-musl"
+          tar -czf "$name.tar.gz" "$name"
+          tar -tzvf "$name.tar.gz"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.PROGRAM }}-*.tar.gz
+          if-no-files-found: error
+
+  release:
+    name: Release on GitHub
+    needs: [version, build]
+    if: needs.version.outputs.upload == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+          path: files
+
+      - name: Write the checksums
+        working-directory: files
+        run: |
+          sha256sum "$PROGRAM-$VERSION"-{aarch64,x86_64}-{apple-darwin,unknown-linux-musl}.tar.gz | tee SHA256SUMS.txt
+          files=(*)
+          [ "${#files[@]}" -eq 5 ] || { echo "::error::${#files[@]} files in place of 4 archives and their checksums"; exit 1; }
+
+      # The checksums come last, so that they never name a file that is not there yet.
+      - name: Attach the files
+        working-directory: files
+        run: |
+          gh release view "v$VERSION" > /dev/null ||
+            gh release create "v$VERSION" --verify-tag --title "OxiArc $VERSION Release" --generate-notes
+          gh release upload "v$VERSION" --clobber -- *.tar.gz
+          gh release upload "v$VERSION" --clobber -- SHA256SUMS.txt
+
+      - name: Check what can be downloaded now
+        run: |
+          gh release download "v$VERSION" --dir check --pattern '*.tar.gz' --pattern SHA256SUMS.txt
+          cd check
+          sha256sum --check --strict SHA256SUMS.txt
+
+  homebrew:
+    name: Homebrew formula
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Look for the token of the tap
+        id: token
+        env:
+          TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then
+            echo "there=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::There is no secret HOMEBREW_TAP_TOKEN. Renew the formula in cool-japan/homebrew-tap with: scripts/update-homebrew-formula.sh $PROGRAM"
+          fi
+
+      - uses: actions/checkout@v7
+        if: steps.token.outputs.there == 'true'
+        with:
+          repository: cool-japan/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+
+      - name: Renew the formula
+        if: steps.token.outputs.there == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/update-homebrew-formula.sh "$PROGRAM" "$VERSION"
+          git diff --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit --all --message "$PROGRAM $VERSION"
+          # Another project may have renewed its formula at the same time.
+          for _ in 1 2 3; do
+            git push && exit 0
+            git pull --rebase
+          done
+          echo "::error::the formula could not be pushed"
+          exit 1
