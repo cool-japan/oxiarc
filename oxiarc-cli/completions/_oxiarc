@@ -33,19 +33,56 @@ _oxiarc() {
         case $line[1] in
             (list)
 _arguments "${_arguments_options[@]}" : \
-'-s+[Sort entries by\: name, size, date, or ratio]:SORT:((name\:"Sort by name (alphabetical)"
+'-s+[Sort entries by\: name, size, date, or ratio; or none, to keep the order of the archive]:SORT:((name\:"Sort by name (alphabetical)"
 size\:"Sort by file size"
 date\:"Sort by modification date"
-ratio\:"Sort by compression ratio (compressed_size / original_size)"))' \
-'--sort=[Sort entries by\: name, size, date, or ratio]:SORT:((name\:"Sort by name (alphabetical)"
+ratio\:"Sort by compression ratio (compressed_size / original_size)"
+none\:"Keep the order of the archive"))' \
+'--sort=[Sort entries by\: name, size, date, or ratio; or none, to keep the order of the archive]:SORT:((name\:"Sort by name (alphabetical)"
 size\:"Sort by file size"
 date\:"Sort by modification date"
-ratio\:"Sort by compression ratio (compressed_size / original_size)"))' \
-'*-I+[Include only files matching pattern (glob syntax\: *.txt, src/**/*)]:INCLUDE:_default' \
-'*--include=[Include only files matching pattern (glob syntax\: *.txt, src/**/*)]:INCLUDE:_default' \
-'*-X+[Exclude files matching pattern (glob syntax)]:EXCLUDE:_default' \
-'*--exclude=[Exclude files matching pattern (glob syntax)]:EXCLUDE:_default' \
-'--memory-limit=[Refuse to extract entries exceeding this memory limit (e.g. 100M, 512K, 1G)]:MEMORY_LIMIT:_default' \
+ratio\:"Sort by compression ratio (compressed_size / original_size)"
+none\:"Keep the order of the archive"))' \
+'*-I+[Include only entries matching this name or glob (*.txt, src/*). Repeatable]:GLOB:_default' \
+'*--include=[Include only entries matching this name or glob (*.txt, src/*). Repeatable]:GLOB:_default' \
+'*-X+[Exclude entries matching this name or glob. Repeatable]:GLOB:_default' \
+'*--exclude=[Exclude entries matching this name or glob. Repeatable]:GLOB:_default' \
+'-f+[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
+tar\:"TAR archive"
+gzip\:"GZIP compressed file"
+lzh\:"LZH archive"
+xz\:"XZ compressed file"
+lz4\:"LZ4 compressed file"
+bz2\:"Bzip2 compressed file"
+zst\:"Zstandard compressed file"
+br\:"Brotli compressed file"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'--format=[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
+tar\:"TAR archive"
+gzip\:"GZIP compressed file"
+lzh\:"LZH archive"
+xz\:"XZ compressed file"
+lz4\:"LZ4 compressed file"
+bz2\:"Bzip2 compressed file"
+zst\:"Zstandard compressed file"
+br\:"Brotli compressed file"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'*--limit=[Set a limit\: entries, entry-bytes, total-bytes, ratio or depth (nested archives). Repeatable; "none" removes a limit set by --strict-limits. Byte limits accept a k, M or G suffix]:NAME=NUMBER:_default' \
+'--memory-limit=[Refuse entries larger than this when unpacked (e.g. 100M, 512K, 1G); same as --limit entry-bytes=SIZE]:SIZE:_default' \
 '--color=[Control color output]:COLOR:(auto always never)' \
 '-v[Show verbose output]' \
 '--verbose[Show verbose output]' \
@@ -56,6 +93,7 @@ ratio\:"Sort by compression ratio (compressed_size / original_size)"))' \
 '-r[Reverse sort order]' \
 '--reverse[Reverse sort order]' \
 '--lenient[Continue on corruption when reading the archive (emit warnings to stderr)]' \
+'--strict-limits[Use a set of limits meant for files from an unknown source]' \
 '-q[Suppress non-error output]' \
 '--quiet[Suppress non-error output]' \
 '-h[Print help (see more with '\''--help'\'')]' \
@@ -65,13 +103,13 @@ ratio\:"Sort by compression ratio (compressed_size / original_size)"))' \
 ;;
 (extract)
 _arguments "${_arguments_options[@]}" : \
-'-o+[Output directory (use "-" for stdout when extracting single-file formats)]:OUTPUT:_default' \
-'--output=[Output directory (use "-" for stdout when extracting single-file formats)]:OUTPUT:_default' \
-'*-I+[Include only files matching pattern (glob syntax\: *.txt, src/**/*)]:INCLUDE:_default' \
-'*--include=[Include only files matching pattern (glob syntax\: *.txt, src/**/*)]:INCLUDE:_default' \
-'*-X+[Exclude files matching pattern (glob syntax)]:EXCLUDE:_default' \
-'*--exclude=[Exclude files matching pattern (glob syntax)]:EXCLUDE:_default' \
-'-f+[Format hint for stdin (gzip, xz, bz2, lz4, zst, br, snappy)]:FORMAT:((zip\:"ZIP archive"
+'-o+[Output directory \[default\: the current one\]. Use "-" for stdout with single-file formats, which is also the default when such a stream comes from stdin]:OUTPUT:_default' \
+'--output=[Output directory \[default\: the current one\]. Use "-" for stdout with single-file formats, which is also the default when such a stream comes from stdin]:OUTPUT:_default' \
+'*-I+[Include only entries matching this name or glob (*.txt, src/*). Repeatable]:GLOB:_default' \
+'*--include=[Include only entries matching this name or glob (*.txt, src/*). Repeatable]:GLOB:_default' \
+'*-X+[Exclude entries matching this name or glob. Repeatable]:GLOB:_default' \
+'*--exclude=[Exclude entries matching this name or glob. Repeatable]:GLOB:_default' \
+'-f+[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
 tar\:"TAR archive"
 gzip\:"GZIP compressed file"
 lzh\:"LZH archive"
@@ -80,8 +118,15 @@ lz4\:"LZ4 compressed file"
 bz2\:"Bzip2 compressed file"
 zst\:"Zstandard compressed file"
 br\:"Brotli compressed file"
-snappy\:"Snappy compressed file"))' \
-'--format=[Format hint for stdin (gzip, xz, bz2, lz4, zst, br, snappy)]:FORMAT:((zip\:"ZIP archive"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'--format=[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
 tar\:"TAR archive"
 gzip\:"GZIP compressed file"
 lzh\:"LZH archive"
@@ -90,9 +135,17 @@ lz4\:"LZ4 compressed file"
 bz2\:"Bzip2 compressed file"
 zst\:"Zstandard compressed file"
 br\:"Brotli compressed file"
-snappy\:"Snappy compressed file"))' \
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
 '--password=[Password for encrypted entries (prompts interactively if omitted)]:PASSWORD:_default' \
-'--memory-limit=[Refuse to extract entries exceeding this memory limit (e.g. 100M, 512K, 1G)]:MEMORY_LIMIT:_default' \
+'*--limit=[Set a limit\: entries, entry-bytes, total-bytes, ratio or depth (nested archives). Repeatable; "none" removes a limit set by --strict-limits. Byte limits accept a k, M or G suffix]:NAME=NUMBER:_default' \
+'--memory-limit=[Refuse entries larger than this when unpacked (e.g. 100M, 512K, 1G); same as --limit entry-bytes=SIZE]:SIZE:_default' \
 '--color=[Control color output]:COLOR:(auto always never)' \
 '-v[Show verbose output]' \
 '--verbose[Show verbose output]' \
@@ -109,30 +162,204 @@ snappy\:"Snappy compressed file"))' \
 '-n[Dry run\: show what would be extracted without writing files]' \
 '--dry-run[Dry run\: show what would be extracted without writing files]' \
 '--strict-names[Refuse to extract entries whose basename is a Windows reserved name (CON, NUL, COM1.., LPT1..). Default\: append '\''_'\'' to the stem]' \
+'--allow-external-links[Also create links that lead outside the output directory (absolute, or up with ".."). Only for archives you trust]' \
+'--outer-only[Turn a compressed TAR into a TAR instead of extracting its contents]' \
 '--lenient[Continue on corruption (CRC mismatch, bad TAR checksum, etc.) with warnings instead of errors]' \
+'--strict-limits[Use a set of limits meant for files from an unknown source]' \
 '-q[Suppress non-error output]' \
 '--quiet[Suppress non-error output]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 ':archive -- Archive file to extract (use "-" for stdin):_default' \
-'*::files -- Files to extract (all if empty):_default' \
+'*::files -- Files to extract (all if empty)\: names, directories or globs:_default' \
+&& ret=0
+;;
+(cat)
+_arguments "${_arguments_options[@]}" : \
+'-f+[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
+tar\:"TAR archive"
+gzip\:"GZIP compressed file"
+lzh\:"LZH archive"
+xz\:"XZ compressed file"
+lz4\:"LZ4 compressed file"
+bz2\:"Bzip2 compressed file"
+zst\:"Zstandard compressed file"
+br\:"Brotli compressed file"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'--format=[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
+tar\:"TAR archive"
+gzip\:"GZIP compressed file"
+lzh\:"LZH archive"
+xz\:"XZ compressed file"
+lz4\:"LZ4 compressed file"
+bz2\:"Bzip2 compressed file"
+zst\:"Zstandard compressed file"
+br\:"Brotli compressed file"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'--password=[Password for encrypted entries (prompts interactively if omitted)]:PASSWORD:_default' \
+'*--limit=[Set a limit\: entries, entry-bytes, total-bytes, ratio or depth (nested archives). Repeatable; "none" removes a limit set by --strict-limits. Byte limits accept a k, M or G suffix]:NAME=NUMBER:_default' \
+'--memory-limit=[Refuse entries larger than this when unpacked (e.g. 100M, 512K, 1G); same as --limit entry-bytes=SIZE]:SIZE:_default' \
+'--color=[Control color output]:COLOR:(auto always never)' \
+'--strict-limits[Use a set of limits meant for files from an unknown source]' \
+'-q[Suppress non-error output]' \
+'--quiet[Suppress non-error output]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':archive -- Archive file to read (use "-" for stdin):_default' \
+'*::entries -- Entries to write, in archive order\: names, directories or globs. Without any, all files; for a single-file format, its content:_default' \
+&& ret=0
+;;
+(put)
+_arguments "${_arguments_options[@]}" : \
+'-l+[Compression level]:COMPRESSION:((store\:"Store without compression"
+fast\:"Fast compression"
+normal\:"Normal compression (default)"
+best\:"Best compression"))' \
+'--compression=[Compression level]:COMPRESSION:((store\:"Store without compression"
+fast\:"Fast compression"
+normal\:"Normal compression (default)"
+best\:"Best compression"))' \
+'--color=[Control color output]:COLOR:(auto always never)' \
+'-q[Suppress non-error output]' \
+'--quiet[Suppress non-error output]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':archive -- Archive to change (ZIP, TAR, LZH or compressed TAR); created if missing:_default' \
+':entry -- Name of the entry. An entry of this name is replaced where it is; otherwise a new one is added at the end:_default' \
+'::file -- File with the content (use "-" for stdin):_default' \
+&& ret=0
+;;
+(exec)
+_arguments "${_arguments_options[@]}" : \
+'*-I+[Include only entries matching this name or glob (*.txt, src/*). Repeatable]:GLOB:_default' \
+'*--include=[Include only entries matching this name or glob (*.txt, src/*). Repeatable]:GLOB:_default' \
+'*-X+[Exclude entries matching this name or glob. Repeatable]:GLOB:_default' \
+'*--exclude=[Exclude entries matching this name or glob. Repeatable]:GLOB:_default' \
+'-f+[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
+tar\:"TAR archive"
+gzip\:"GZIP compressed file"
+lzh\:"LZH archive"
+xz\:"XZ compressed file"
+lz4\:"LZ4 compressed file"
+bz2\:"Bzip2 compressed file"
+zst\:"Zstandard compressed file"
+br\:"Brotli compressed file"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'--format=[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
+tar\:"TAR archive"
+gzip\:"GZIP compressed file"
+lzh\:"LZH archive"
+xz\:"XZ compressed file"
+lz4\:"LZ4 compressed file"
+bz2\:"Bzip2 compressed file"
+zst\:"Zstandard compressed file"
+br\:"Brotli compressed file"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'-o+[Like --in-place, but write the changed archive to OUT (use "-" for stdout)]:OUT:_default' \
+'--output=[Like --in-place, but write the changed archive to OUT (use "-" for stdout)]:OUT:_default' \
+'-j+[Number of commands to run at the same time (0\: one per processor). Output stays in archive order]:N:_default' \
+'--jobs=[Number of commands to run at the same time (0\: one per processor). Output stays in archive order]:N:_default' \
+'--password=[Password for encrypted entries (prompts interactively if omitted)]:PASSWORD:_default' \
+'*--limit=[Set a limit\: entries, entry-bytes, total-bytes, ratio or depth (nested archives). Repeatable; "none" removes a limit set by --strict-limits. Byte limits accept a k, M or G suffix]:NAME=NUMBER:_default' \
+'--memory-limit=[Refuse entries larger than this when unpacked (e.g. 100M, 512K, 1G); same as --limit entry-bytes=SIZE]:SIZE:_default' \
+'--color=[Control color output]:COLOR:(auto always never)' \
+'(-o --output)-i[Replace each content by the output of the command]' \
+'(-o --output)--in-place[Replace each content by the output of the command]' \
+'--fail-fast[Start no further commands once one has failed]' \
+'(--json)--prefix[Put the entry name in front of every line of output]' \
+'--json[Report exit code and output of each command as JSON]' \
+'--strict-limits[Use a set of limits meant for files from an unknown source]' \
+'-q[Suppress non-error output]' \
+'--quiet[Suppress non-error output]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
+':archive -- Archive file to read (use "-" for stdin):_default' \
+'*::command -- Command and its arguments, after "--":_default' \
 && ret=0
 ;;
 (test)
 _arguments "${_arguments_options[@]}" : \
+'-f+[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
+tar\:"TAR archive"
+gzip\:"GZIP compressed file"
+lzh\:"LZH archive"
+xz\:"XZ compressed file"
+lz4\:"LZ4 compressed file"
+bz2\:"Bzip2 compressed file"
+zst\:"Zstandard compressed file"
+br\:"Brotli compressed file"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'--format=[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
+tar\:"TAR archive"
+gzip\:"GZIP compressed file"
+lzh\:"LZH archive"
+xz\:"XZ compressed file"
+lz4\:"LZ4 compressed file"
+bz2\:"Bzip2 compressed file"
+zst\:"Zstandard compressed file"
+br\:"Brotli compressed file"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'--password=[Password for encrypted entries (prompts interactively if omitted)]:PASSWORD:_default' \
+'*--limit=[Set a limit\: entries, entry-bytes, total-bytes, ratio or depth (nested archives). Repeatable; "none" removes a limit set by --strict-limits. Byte limits accept a k, M or G suffix]:NAME=NUMBER:_default' \
+'--memory-limit=[Refuse entries larger than this when unpacked (e.g. 100M, 512K, 1G); same as --limit entry-bytes=SIZE]:SIZE:_default' \
 '--color=[Control color output]:COLOR:(auto always never)' \
 '-v[Show verbose output]' \
 '--verbose[Show verbose output]' \
+'-j[Output as JSON (machine-readable)]' \
+'--json[Output as JSON (machine-readable)]' \
+'--strict-limits[Use a set of limits meant for files from an unknown source]' \
 '-q[Suppress non-error output]' \
 '--quiet[Suppress non-error output]' \
-'-h[Print help]' \
-'--help[Print help]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
 ':archive -- Archive file to test (use "-" for stdin):_default' \
 && ret=0
 ;;
 (create)
 _arguments "${_arguments_options[@]}" : \
-'-f+[Archive format (required for stdout\: gzip, xz, bz2, lz4, zst, br, snappy)]:FORMAT:((zip\:"ZIP archive"
+'-f+[Archive format (required for stdout; otherwise taken from the name)]:FORMAT:((zip\:"ZIP archive"
 tar\:"TAR archive"
 gzip\:"GZIP compressed file"
 lzh\:"LZH archive"
@@ -141,8 +368,15 @@ lz4\:"LZ4 compressed file"
 bz2\:"Bzip2 compressed file"
 zst\:"Zstandard compressed file"
 br\:"Brotli compressed file"
-snappy\:"Snappy compressed file"))' \
-'--format=[Archive format (required for stdout\: gzip, xz, bz2, lz4, zst, br, snappy)]:FORMAT:((zip\:"ZIP archive"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'--format=[Archive format (required for stdout; otherwise taken from the name)]:FORMAT:((zip\:"ZIP archive"
 tar\:"TAR archive"
 gzip\:"GZIP compressed file"
 lzh\:"LZH archive"
@@ -151,7 +385,14 @@ lz4\:"LZ4 compressed file"
 bz2\:"Bzip2 compressed file"
 zst\:"Zstandard compressed file"
 br\:"Brotli compressed file"
-snappy\:"Snappy compressed file"))' \
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
 '-l+[Compression level]:COMPRESSION:((store\:"Store without compression"
 fast\:"Fast compression"
 normal\:"Normal compression (default)"
@@ -161,7 +402,16 @@ fast\:"Fast compression"
 normal\:"Normal compression (default)"
 best\:"Best compression"))' \
 '--compress-threshold=[Files smaller than this (bytes) are stored, not compressed (ZIP only; 0 disables)]:COMPRESS_THRESHOLD:_default' \
+'*-X+[Leave out files matching this pattern (glob; matched against the entry name and against the bare file name). Repeatable]:GLOB:_default' \
+'*--exclude=[Leave out files matching this pattern (glob; matched against the entry name and against the bare file name). Repeatable]:GLOB:_default' \
+'--files-from=[Read the names of the files to add from FILE ("-" for stdin), one per line. They keep their directories, and a directory named here is added without its contents]:FILE:_default' \
+'-C+[Look for the files in DIR; they are stored with their path relative to it]:DIR:_files' \
+'--directory=[Look for the files in DIR; they are stored with their path relative to it]:DIR:_files' \
+'--prefix=[Put everything below PATH in the archive]:PATH:_default' \
 '--color=[Control color output]:COLOR:(auto always never)' \
+'-0[Names in --files-from end in NUL instead of a newline (for find -print0)]' \
+'--null[Names in --files-from end in NUL instead of a newline (for find -print0)]' \
+'--reproducible[Make the result depend on names and contents only\: entries in name order, times from SOURCE_DATE_EPOCH or 1980-01-01, permissions 0644/0755]' \
 '-v[Verbose output]' \
 '--verbose[Verbose output]' \
 '-n[Dry run\: show what would be done without creating the archive]' \
@@ -171,7 +421,7 @@ best\:"Best compression"))' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
 ':archive -- Output archive file (use "-" for stdout):_default' \
-'*::files -- Files to add to the archive:_files' \
+'*::files -- Files to add to the archive. For .epub, .od? and .asice, the contents of a single directory go to the top level:_files' \
 && ret=0
 ;;
 (add)
@@ -193,23 +443,61 @@ best\:"Best compression"))' \
 '--quiet[Suppress non-error output]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
-':archive -- Existing archive file to append to:_files' \
+':archive -- Existing archive file to add to:_default' \
 '*::files -- Files to add to the archive:_files' \
 && ret=0
 ;;
 (info)
 _arguments "${_arguments_options[@]}" : \
+'-f+[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
+tar\:"TAR archive"
+gzip\:"GZIP compressed file"
+lzh\:"LZH archive"
+xz\:"XZ compressed file"
+lz4\:"LZ4 compressed file"
+bz2\:"Bzip2 compressed file"
+zst\:"Zstandard compressed file"
+br\:"Brotli compressed file"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'--format=[Format of the input, if it cannot be recognised (br, snappy)]:FORMAT:((zip\:"ZIP archive"
+tar\:"TAR archive"
+gzip\:"GZIP compressed file"
+lzh\:"LZH archive"
+xz\:"XZ compressed file"
+lz4\:"LZ4 compressed file"
+bz2\:"Bzip2 compressed file"
+zst\:"Zstandard compressed file"
+br\:"Brotli compressed file"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
 '--color=[Control color output]:COLOR:(auto always never)' \
+'-j[Output as JSON (machine-readable)]' \
+'--json[Output as JSON (machine-readable)]' \
 '-q[Suppress non-error output]' \
 '--quiet[Suppress non-error output]' \
-'-h[Print help]' \
-'--help[Print help]' \
+'-h[Print help (see more with '\''--help'\'')]' \
+'--help[Print help (see more with '\''--help'\'')]' \
 ':archive -- Archive or image file to inspect (use "-" for stdin):_default' \
 && ret=0
 ;;
 (detect)
 _arguments "${_arguments_options[@]}" : \
 '--color=[Control color output]:COLOR:(auto always never)' \
+'-j[Output as JSON (machine-readable)]' \
+'--json[Output as JSON (machine-readable)]' \
 '-q[Suppress non-error output]' \
 '--quiet[Suppress non-error output]' \
 '-h[Print help]' \
@@ -219,7 +507,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (convert)
 _arguments "${_arguments_options[@]}" : \
-'-f+[Output format (zip, tar, gzip, lzh, xz, lz4, br, snappy) - auto-detected from extension if not specified]:FORMAT:((zip\:"ZIP archive"
+'-f+[Output format - auto-detected from extension if not specified]:FORMAT:((zip\:"ZIP archive"
 tar\:"TAR archive"
 gzip\:"GZIP compressed file"
 lzh\:"LZH archive"
@@ -228,8 +516,15 @@ lz4\:"LZ4 compressed file"
 bz2\:"Bzip2 compressed file"
 zst\:"Zstandard compressed file"
 br\:"Brotli compressed file"
-snappy\:"Snappy compressed file"))' \
-'--format=[Output format (zip, tar, gzip, lzh, xz, lz4, br, snappy) - auto-detected from extension if not specified]:FORMAT:((zip\:"ZIP archive"
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
+'--format=[Output format - auto-detected from extension if not specified]:FORMAT:((zip\:"ZIP archive"
 tar\:"TAR archive"
 gzip\:"GZIP compressed file"
 lzh\:"LZH archive"
@@ -238,7 +533,14 @@ lz4\:"LZ4 compressed file"
 bz2\:"Bzip2 compressed file"
 zst\:"Zstandard compressed file"
 br\:"Brotli compressed file"
-snappy\:"Snappy compressed file"))' \
+snappy\:"Snappy compressed file"
+tar.gz\:"Compressed TAR archive"
+tar.xz\:"Compressed TAR archive"
+tar.bz2\:"Compressed TAR archive"
+tar.zst\:"Compressed TAR archive"
+tar.lz4\:"Compressed TAR archive"
+tar.br\:"Compressed TAR archive"
+tar.sz\:"Compressed TAR archive"))' \
 '-l+[Compression level for output]:COMPRESSION:((store\:"Store without compression"
 fast\:"Fast compression"
 normal\:"Normal compression (default)"
@@ -247,15 +549,20 @@ best\:"Best compression"))' \
 fast\:"Fast compression"
 normal\:"Normal compression (default)"
 best\:"Best compression"))' \
+'--password=[Password for encrypted entries (prompts interactively if omitted). The output is not encrypted]:PASSWORD:_default' \
+'*--limit=[Set a limit\: entries, entry-bytes, total-bytes, ratio or depth (nested archives). Repeatable; "none" removes a limit set by --strict-limits. Byte limits accept a k, M or G suffix]:NAME=NUMBER:_default' \
+'--memory-limit=[Refuse entries larger than this when unpacked (e.g. 100M, 512K, 1G); same as --limit entry-bytes=SIZE]:SIZE:_default' \
 '--color=[Control color output]:COLOR:(auto always never)' \
+'--reproducible[Make the result depend on names and contents only, as for create]' \
+'--strict-limits[Use a set of limits meant for files from an unknown source]' \
 '-v[Verbose output]' \
 '--verbose[Verbose output]' \
 '-q[Suppress non-error output]' \
 '--quiet[Suppress non-error output]' \
 '-h[Print help (see more with '\''--help'\'')]' \
 '--help[Print help (see more with '\''--help'\'')]' \
-':input -- Input archive file:_files' \
-':output -- Output archive file:_files' \
+':input -- Input archive file (use "-" for stdin):_default' \
+':output -- Output archive file (use "-" for stdout):_default' \
 && ret=0
 ;;
 (completion)
@@ -295,6 +602,18 @@ _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
 (extract)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(cat)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(put)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(exec)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -348,9 +667,12 @@ _oxiarc_commands() {
     local commands; commands=(
 'list:List contents of an archive' \
 'extract:Extract files from an archive' \
+'cat:Write the content of entries to stdout' \
+'put:Store stdin or a file in an archive under a given name' \
+'exec:Run a command on the content of each file in an archive' \
 'test:Test archive integrity' \
 'create:Create a new archive' \
-'add:Add files to an existing archive (ZIP, TAR, LZH)' \
+'add:Add files to an existing archive (ZIP, TAR, LZH, compressed TAR)' \
 'info:Show information about an archive, or a PNG/JPEG/TIFF image' \
 'detect:Detect archive format, or a PNG/JPEG/TIFF image' \
 'convert:Convert archive to another format' \
@@ -364,6 +686,11 @@ _oxiarc_commands() {
 _oxiarc__subcmd__add_commands() {
     local commands; commands=()
     _describe -t commands 'oxiarc add commands' commands "$@"
+}
+(( $+functions[_oxiarc__subcmd__cat_commands] )) ||
+_oxiarc__subcmd__cat_commands() {
+    local commands; commands=()
+    _describe -t commands 'oxiarc cat commands' commands "$@"
 }
 (( $+functions[_oxiarc__subcmd__completion_commands] )) ||
 _oxiarc__subcmd__completion_commands() {
@@ -385,6 +712,11 @@ _oxiarc__subcmd__detect_commands() {
     local commands; commands=()
     _describe -t commands 'oxiarc detect commands' commands "$@"
 }
+(( $+functions[_oxiarc__subcmd__exec_commands] )) ||
+_oxiarc__subcmd__exec_commands() {
+    local commands; commands=()
+    _describe -t commands 'oxiarc exec commands' commands "$@"
+}
 (( $+functions[_oxiarc__subcmd__extract_commands] )) ||
 _oxiarc__subcmd__extract_commands() {
     local commands; commands=()
@@ -395,9 +727,12 @@ _oxiarc__subcmd__help_commands() {
     local commands; commands=(
 'list:List contents of an archive' \
 'extract:Extract files from an archive' \
+'cat:Write the content of entries to stdout' \
+'put:Store stdin or a file in an archive under a given name' \
+'exec:Run a command on the content of each file in an archive' \
 'test:Test archive integrity' \
 'create:Create a new archive' \
-'add:Add files to an existing archive (ZIP, TAR, LZH)' \
+'add:Add files to an existing archive (ZIP, TAR, LZH, compressed TAR)' \
 'info:Show information about an archive, or a PNG/JPEG/TIFF image' \
 'detect:Detect archive format, or a PNG/JPEG/TIFF image' \
 'convert:Convert archive to another format' \
@@ -411,6 +746,11 @@ _oxiarc__subcmd__help_commands() {
 _oxiarc__subcmd__help__subcmd__add_commands() {
     local commands; commands=()
     _describe -t commands 'oxiarc help add commands' commands "$@"
+}
+(( $+functions[_oxiarc__subcmd__help__subcmd__cat_commands] )) ||
+_oxiarc__subcmd__help__subcmd__cat_commands() {
+    local commands; commands=()
+    _describe -t commands 'oxiarc help cat commands' commands "$@"
 }
 (( $+functions[_oxiarc__subcmd__help__subcmd__completion_commands] )) ||
 _oxiarc__subcmd__help__subcmd__completion_commands() {
@@ -431,6 +771,11 @@ _oxiarc__subcmd__help__subcmd__create_commands() {
 _oxiarc__subcmd__help__subcmd__detect_commands() {
     local commands; commands=()
     _describe -t commands 'oxiarc help detect commands' commands "$@"
+}
+(( $+functions[_oxiarc__subcmd__help__subcmd__exec_commands] )) ||
+_oxiarc__subcmd__help__subcmd__exec_commands() {
+    local commands; commands=()
+    _describe -t commands 'oxiarc help exec commands' commands "$@"
 }
 (( $+functions[_oxiarc__subcmd__help__subcmd__extract_commands] )) ||
 _oxiarc__subcmd__help__subcmd__extract_commands() {
@@ -457,6 +802,11 @@ _oxiarc__subcmd__help__subcmd__man_commands() {
     local commands; commands=()
     _describe -t commands 'oxiarc help man commands' commands "$@"
 }
+(( $+functions[_oxiarc__subcmd__help__subcmd__put_commands] )) ||
+_oxiarc__subcmd__help__subcmd__put_commands() {
+    local commands; commands=()
+    _describe -t commands 'oxiarc help put commands' commands "$@"
+}
 (( $+functions[_oxiarc__subcmd__help__subcmd__test_commands] )) ||
 _oxiarc__subcmd__help__subcmd__test_commands() {
     local commands; commands=()
@@ -476,6 +826,11 @@ _oxiarc__subcmd__list_commands() {
 _oxiarc__subcmd__man_commands() {
     local commands; commands=()
     _describe -t commands 'oxiarc man commands' commands "$@"
+}
+(( $+functions[_oxiarc__subcmd__put_commands] )) ||
+_oxiarc__subcmd__put_commands() {
+    local commands; commands=()
+    _describe -t commands 'oxiarc put commands' commands "$@"
 }
 (( $+functions[_oxiarc__subcmd__test_commands] )) ||
 _oxiarc__subcmd__test_commands() {

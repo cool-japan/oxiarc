@@ -1,4 +1,4 @@
-# oxiarc-cli - Development Status (v0.4.2, 2026-09-08)
+# oxiarc-cli - Development Status (v0.4.3, Unreleased)
 
 ## Completed Features (COMPLETE)
 
@@ -36,6 +36,14 @@
         with an enriched "this looks like a PNG/JPEG/TIFF image, not an
         archive" error (`utils::image_format_hint`) instead of a bare
         "unrecognized format" message.
+
+- [x] `cat`, `put`, `exec` (0.4.3) - entries through pipes
+  - [x] `exec -i`/`-o` with all-or-nothing rewriting; everything else copied raw
+- [x] 0.4.3: safe extraction, compressed TARs as archives, attributes across
+      formats, `--limit`/`--strict-limits`, `--reproducible`, JSON for `info`,
+      `detect`, `test`, exit codes 0-4
+- [ ] 0.5.0: `flatten`/`unflatten`, `lint`, `create --portable`, `image pack`
+      and the rest of chapters 9-15 of the CLI proposal
 
 ### Infrastructure (332 lines)
 - [x] clap-based argument parsing

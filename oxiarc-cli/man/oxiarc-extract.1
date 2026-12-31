@@ -1,22 +1,22 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH oxiarc-extract 1  "oxiarc-extract 0.4.2" 
+.TH oxiarc-extract 1  "oxiarc-extract 0.4.3" 
 .SH NAME
 oxiarc\-extract \- Extract files from an archive
 .SH SYNOPSIS
-\fBoxiarc\-extract\fR [\fB\-o\fR|\fB\-\-output\fR] [\fB\-I\fR|\fB\-\-include\fR] [\fB\-X\fR|\fB\-\-exclude\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-P\fR|\fB\-\-progress\fR] [\fB\-f\fR|\fB\-\-format\fR] [\fB\-\-overwrite\fR] [\fB\-\-skip\-existing\fR] [\fB\-\-prompt\fR] [\fB\-t\fR|\fB\-\-preserve\-timestamps\fR] [\fB\-\-preserve\-permissions\fR] [\fB\-p\fR|\fB\-\-preserve\fR] [\fB\-n\fR|\fB\-\-dry\-run\fR] [\fB\-\-password\fR] [\fB\-\-strict\-names\fR] [\fB\-\-lenient\fR] [\fB\-\-memory\-limit\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> [\fIFILES\fR] 
+\fBoxiarc\-extract\fR [\fB\-o\fR|\fB\-\-output\fR] [\fB\-I\fR|\fB\-\-include\fR] [\fB\-X\fR|\fB\-\-exclude\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-P\fR|\fB\-\-progress\fR] [\fB\-f\fR|\fB\-\-format\fR] [\fB\-\-overwrite\fR] [\fB\-\-skip\-existing\fR] [\fB\-\-prompt\fR] [\fB\-t\fR|\fB\-\-preserve\-timestamps\fR] [\fB\-\-preserve\-permissions\fR] [\fB\-p\fR|\fB\-\-preserve\fR] [\fB\-n\fR|\fB\-\-dry\-run\fR] [\fB\-\-password\fR] [\fB\-\-strict\-names\fR] [\fB\-\-allow\-external\-links\fR] [\fB\-\-outer\-only\fR] [\fB\-\-lenient\fR] [\fB\-\-limit\fR] [\fB\-\-strict\-limits\fR] [\fB\-\-memory\-limit\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> [\fIFILES\fR] 
 .SH DESCRIPTION
 Extract files from an archive
 .SH OPTIONS
 .TP
-\fB\-o\fR, \fB\-\-output\fR \fI<OUTPUT>\fR [default: .]
-Output directory (use "\-" for stdout when extracting single\-file formats)
+\fB\-o\fR, \fB\-\-output\fR \fI<OUTPUT>\fR
+Output directory [default: the current one]. Use "\-" for stdout with single\-file formats, which is also the default when such a stream comes from stdin
 .TP
-\fB\-I\fR, \fB\-\-include\fR \fI<INCLUDE>\fR
-Include only files matching pattern (glob syntax: *.txt, src/**/*)
+\fB\-I\fR, \fB\-\-include\fR \fI<GLOB>\fR
+Include only entries matching this name or glob (*.txt, src/*). Repeatable
 .TP
-\fB\-X\fR, \fB\-\-exclude\fR \fI<EXCLUDE>\fR
-Exclude files matching pattern (glob syntax)
+\fB\-X\fR, \fB\-\-exclude\fR \fI<GLOB>\fR
+Exclude entries matching this name or glob. Repeatable
 .TP
 \fB\-v\fR, \fB\-\-verbose\fR
 Show verbose output
@@ -25,7 +25,7 @@ Show verbose output
 Show progress bar (opt\-in; off by default)
 .TP
 \fB\-f\fR, \fB\-\-format\fR \fI<FORMAT>\fR
-Format hint for stdin (gzip, xz, bz2, lz4, zst, br, snappy)
+Format of the input, if it cannot be recognised (br, snappy)
 .br
 
 .br
@@ -51,6 +51,20 @@ zst: Zstandard compressed file
 br: Brotli compressed file
 .IP \(bu 2
 snappy: Snappy compressed file
+.IP \(bu 2
+tar.gz: Compressed TAR archive
+.IP \(bu 2
+tar.xz: Compressed TAR archive
+.IP \(bu 2
+tar.bz2: Compressed TAR archive
+.IP \(bu 2
+tar.zst: Compressed TAR archive
+.IP \(bu 2
+tar.lz4: Compressed TAR archive
+.IP \(bu 2
+tar.br: Compressed TAR archive
+.IP \(bu 2
+tar.sz: Compressed TAR archive
 .RE
 .TP
 \fB\-\-overwrite\fR
@@ -80,11 +94,23 @@ Password for encrypted entries (prompts interactively if omitted)
 \fB\-\-strict\-names\fR
 Refuse to extract entries whose basename is a Windows reserved name (CON, NUL, COM1.., LPT1..). Default: append \*(Aq_\*(Aq to the stem
 .TP
+\fB\-\-allow\-external\-links\fR
+Also create links that lead outside the output directory (absolute, or up with ".."). Only for archives you trust
+.TP
+\fB\-\-outer\-only\fR
+Turn a compressed TAR into a TAR instead of extracting its contents
+.TP
 \fB\-\-lenient\fR
 Continue on corruption (CRC mismatch, bad TAR checksum, etc.) with warnings instead of errors
 .TP
-\fB\-\-memory\-limit\fR \fI<MEMORY_LIMIT>\fR
-Refuse to extract entries exceeding this memory limit (e.g. 100M, 512K, 1G)
+\fB\-\-limit\fR \fI<NAME=NUMBER>\fR
+Set a limit: entries, entry\-bytes, total\-bytes, ratio or depth (nested archives). Repeatable; "none" removes a limit set by \-\-strict\-limits. Byte limits accept a k, M or G suffix
+.TP
+\fB\-\-strict\-limits\fR
+Use a set of limits meant for files from an unknown source
+.TP
+\fB\-\-memory\-limit\fR \fI<SIZE>\fR
+Refuse entries larger than this when unpacked (e.g. 100M, 512K, 1G); same as \-\-limit entry\-bytes=SIZE
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
@@ -96,6 +122,6 @@ Print version
 Archive file to extract (use "\-" for stdin)
 .TP
 [\fIFILES\fR]
-Files to extract (all if empty)
+Files to extract (all if empty): names, directories or globs
 .SH VERSION
-v0.4.2
+v0.4.3

@@ -44,9 +44,11 @@ pub use encryption::{
     AesExtraField, AesStrength, PASSWORD_VERIFICATION_LEN, WINZIP_AES_EXTRA_ID,
     WINZIP_AUTH_CODE_LEN, ZipAesDecryptor, ZipAesEncryptor,
 };
+pub(crate) use header::has_trailing_directory;
 pub use header::{
-    CompressionMethod, LocalFileHeader, ZipCompressionLevel, ZipReader, ZipWriter,
-    get_entry_aes_encryption_info, is_entry_encrypted, is_entry_traditional_encrypted,
+    CompressionMethod, DosDateTime, LocalFileHeader, ZipCompressionLevel, ZipEntryOptions,
+    ZipEntryRecord, ZipReader, ZipWriter, get_entry_aes_encryption_info, is_entry_encrypted,
+    is_entry_traditional_encrypted,
 };
 
 use oxiarc_core::error::Result;

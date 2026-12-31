@@ -88,6 +88,8 @@ owo-colors = "4.3.0"
 supports-color = "3.0.2"
 clap_mangen = "0.3.0"
 rpassword = "7.5.4"
+# Local time zone for ZIP's DOS timestamps (CLI only).
+jiff = "1.1.1"
 rayon = "1.12.0"
 tokio = { version = "1.52.3", features = ["io-util", "rt", "macros", "sync"] }
 memmap2 = "0.9.11"

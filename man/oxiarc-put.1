@@ -1,0 +1,44 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH oxiarc-put 1  "oxiarc-put 0.4.3" 
+.SH NAME
+oxiarc\-put \- Store stdin or a file in an archive under a given name
+.SH SYNOPSIS
+\fBoxiarc\-put\fR [\fB\-l\fR|\fB\-\-compression\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> <\fIENTRY\fR> [\fIFILE\fR] 
+.SH DESCRIPTION
+Store stdin or a file in an archive under a given name
+.SH OPTIONS
+.TP
+\fB\-l\fR, \fB\-\-compression\fR \fI<COMPRESSION>\fR [default: normal]
+Compression level
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+store: Store without compression
+.IP \(bu 2
+fast: Fast compression
+.IP \(bu 2
+normal: Normal compression (default)
+.IP \(bu 2
+best: Best compression
+.RE
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.TP
+<\fIARCHIVE\fR>
+Archive to change (ZIP, TAR, LZH or compressed TAR); created if missing
+.TP
+<\fIENTRY\fR>
+Name of the entry. An entry of this name is replaced where it is; otherwise a new one is added at the end
+.TP
+[\fIFILE\fR] [default: \-]
+File with the content (use "\-" for stdin)
+.SH VERSION
+v0.4.3

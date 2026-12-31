@@ -1,514 +1,237 @@
 //! Convert command implementation.
 
-use crate::commands::create::{CompressionLevel, OutputFormat};
-use crate::style::Styler;
-use crate::utils::{ExtractedEntry, create_file, open_file, write_file};
-use oxiarc_archive::{
-    ArchiveFormat, BrotliReader, BrotliWriter, Bzip2Reader, Bzip2Writer, CabReader, Lz4Reader,
-    Lz4Writer, LzhCompressionLevel, LzhWriter, SevenZReader, SnappyReader, SnappyWriter, TarWriter,
-    XzWriter, ZipCompressionLevel, ZipReader, ZipWriter, ZstdReader, ZstdWriter,
+use crate::archive_io::{Archive, OpenOptions};
+use crate::atomic::Destination;
+use crate::collect::time_of;
+use crate::error::{CliError, CliResult};
+use crate::limits::Limits;
+use crate::output::{Out, note};
+use crate::pack::{
+    CompressionLevel, Kind, NewEntry, OutputFormat, PackOptions, format_from_name,
+    is_mimetype_container, make_reproducible, write_archive,
 };
-use std::io::{BufReader, BufWriter, Seek, SeekFrom};
+use crate::rewrite::{Plan, rewrite};
+use crate::style::Styler;
+use crate::timeutil::{reproducible_time, unix_secs};
+use oxiarc_archive::ArchiveFormat;
+use oxiarc_core::EntryType;
+use std::collections::HashSet;
 use std::path::Path;
 
-pub fn cmd_convert(
-    input: &Path,
-    output: &Path,
-    format: Option<OutputFormat>,
-    compression: CompressionLevel,
-    verbose: bool,
-    quiet: bool,
-    styler: &Styler,
-) -> Result<(), Box<dyn std::error::Error>> {
-    // Refuse to clobber an existing output. `convert` used to silently truncate
-    // whatever the destination already held; failing loudly avoids destroying
-    // an unrelated file when the output path is mistyped or already populated.
-    if output.exists() {
-        return Err(format!(
+pub struct ConvertArgs<'a> {
+    pub input: &'a str,
+    pub output: &'a str,
+    pub format: Option<OutputFormat>,
+    pub level: CompressionLevel,
+    pub reproducible: bool,
+    pub password: Option<String>,
+    pub limits: Limits,
+    pub verbose: bool,
+}
+
+pub fn cmd_convert(args: ConvertArgs<'_>, out: &mut Out, styler: &Styler) -> CliResult<()> {
+    let to_stdout = args.output == "-";
+    // An existing output may be an unrelated file whose name was mistyped.
+    if !to_stdout && Path::new(args.output).symlink_metadata().is_ok() {
+        return Err(CliError::failure(format!(
             "output already exists: {} (remove it first to convert)",
-            output.display()
-        )
-        .into());
+            args.output
+        )));
     }
-
-    // Detect input format
-    let file = open_file(input)?;
-    let mut reader = BufReader::new(file);
-    // `detect_with_path` adds a filename-extension fallback for the magic-less
-    // formats (raw Brotli `.br`, raw Snappy `.sz`), which plain `detect` can
-    // only ever report as Unknown.
-    let (input_format, _) = ArchiveFormat::detect_with_path(&mut reader, input)?;
-    reader.seek(SeekFrom::Start(0))?;
-
-    // Determine output format — refuse extensions we cannot write (e.g. .7z)
-    // instead of silently emitting a different format under that name.
-    let output_format = match format {
-        Some(f) => f,
-        None => crate::commands::create::output_format_from_extension(&output.to_string_lossy())
-            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?,
+    let format = match args.format {
+        Some(format) => format,
+        None if to_stdout => {
+            return Err(CliError::usage(
+                "--format is required when writing to stdout",
+            ));
+        }
+        None => format_from_name(args.output)?,
     };
+    let options = OpenOptions {
+        password: args.password.clone(),
+        limits: args.limits,
+        // From one single-stream format to another, a compressed TAR is
+        // just data.
+        outer_only: matches!(format, OutputFormat::Stream(_)),
+        ..OpenOptions::default()
+    };
+    let mut archive = Archive::open(args.input, options, out)?;
+    out.info(format_args!(
+        "Converting {} ({}) to {} ({format})",
+        archive.display,
+        archive.format_name(),
+        args.output
+    ));
 
-    if !quiet {
-        println!(
-            "Converting {} ({}) to {} ({:?})",
-            input.display(),
-            input_format,
-            output.display(),
-            output_format
-        );
+    let pack = PackOptions {
+        level: args.level,
+        reproducible: args.reproducible,
+        store_below: 0,
+    };
+    let verbose = args.verbose && !out.is_quiet();
+    if verbose {
+        note(format_args!("  Found {} entries", archive.items.len()));
     }
+    let outer = match format {
+        OutputFormat::TarIn(codec) => Some(codec),
+        _ => None,
+    };
+    let is_tar = matches!(format, OutputFormat::Tar | OutputFormat::TarIn(_));
+    let destination = Destination::new(args.output);
 
-    // Extract all entries from input archive
-    let entries = extract_all_entries(&mut reader, input_format, input)?;
-
-    if verbose && !quiet {
-        println!("  Found {} entries", entries.len());
-    }
-
-    // Write to output archive
-    match output_format {
-        OutputFormat::Zip => {
-            let file = create_file(output)?;
-            let writer = BufWriter::new(file);
-            let mut zip = ZipWriter::new(writer);
-
-            let level = match compression {
-                CompressionLevel::Store => ZipCompressionLevel::Store,
-                CompressionLevel::Fast => ZipCompressionLevel::Fast,
-                CompressionLevel::Normal => ZipCompressionLevel::Normal,
-                CompressionLevel::Best => ZipCompressionLevel::Best,
-            };
-            zip.set_compression(level);
-
-            for (name, is_dir, data) in &entries {
-                if *is_dir {
-                    zip.add_directory(name)?;
-                    if verbose && !quiet {
-                        println!("  Added: {}/", name);
-                    }
-                } else {
-                    zip.add_file(name, data)?;
-                    if verbose && !quiet {
-                        println!("  Added: {} ({} bytes)", name, data.len());
+    if let OutputFormat::Stream(codec) = format {
+        convert_to_stream(&args, &mut archive, codec, destination, out)?;
+    } else if is_tar && archive.format == ArchiveFormat::Tar && !args.reproducible {
+        // From TAR to TAR nothing needs to be interpreted, so nothing can
+        // get lost.
+        destination.write(out, |writer| {
+            rewrite(&mut archive, Plan::default(), pack, outer, writer)
+        })?;
+    } else {
+        let mut entries = plan_entries(&archive, args.input, out);
+        if args.reproducible {
+            entries.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+            for (entry, _) in &mut entries {
+                make_reproducible(std::slice::from_mut(entry))?;
+            }
+        }
+        if format == OutputFormat::Zip {
+            let at = entries.iter().position(|(entry, _)| entry.is_mimetype());
+            let wanted = args.reproducible || is_mimetype_container(args.output);
+            if let Some(at) = at.filter(|&at| at == 0 || wanted) {
+                entries[..=at].rotate_right(1);
+                entries[0].0.make_mimetype();
+            }
+        }
+        destination.write(out, |writer| {
+            write_archive(writer, format, pack, |packer| {
+                for (entry, source) in &entries {
+                    let data = match entry.kind {
+                        Kind::File => archive.read(*source)?,
+                        _ => Vec::new(),
+                    };
+                    packer.add(entry, &data, pack)?;
+                    if verbose {
+                        let name = &entry.name;
+                        note(match &entry.kind {
+                            Kind::File => format!("  Added: {name} ({} bytes)", data.len()),
+                            Kind::Directory => format!("  Added: {name}/"),
+                            Kind::Symlink(to) => format!("  Added (symlink): {name} -> {to}"),
+                        });
                     }
                 }
-            }
-
-            zip.finish()?;
-        }
-        OutputFormat::Tar => {
-            let file = create_file(output)?;
-            let writer = BufWriter::new(file);
-            let mut tar = TarWriter::new(writer);
-
-            for (name, is_dir, data) in &entries {
-                if *is_dir {
-                    tar.add_directory(name)?;
-                    if verbose && !quiet {
-                        println!("  Added: {}/", name);
-                    }
-                } else {
-                    tar.add_file(name, data)?;
-                    if verbose && !quiet {
-                        println!("  Added: {} ({} bytes)", name, data.len());
-                    }
-                }
-            }
-
-            tar.finish()?;
-        }
-        OutputFormat::Lzh => {
-            let file = create_file(output)?;
-            let writer = BufWriter::new(file);
-            let mut lzh = LzhWriter::new(writer);
-
-            let level = match compression {
-                CompressionLevel::Store => LzhCompressionLevel::Store,
-                _ => LzhCompressionLevel::Lh5,
-            };
-            lzh.set_compression(level);
-
-            for (name, is_dir, data) in &entries {
-                if *is_dir {
-                    lzh.add_directory(name)?;
-                    if verbose && !quiet {
-                        println!("  Added: {}/", name);
-                    }
-                } else {
-                    lzh.add_file(name, data)?;
-                    if verbose && !quiet {
-                        println!("  Added: {} ({} bytes)", name, data.len());
-                    }
-                }
-            }
-
-            lzh.finish()?;
-        }
-        OutputFormat::Gzip => {
-            // GZIP can only compress a single file
-            let non_dir_entries: Vec<_> = entries.iter().filter(|(_, is_dir, _)| !is_dir).collect();
-
-            if non_dir_entries.len() != 1 {
-                return Err(format!(
-                    "GZIP can only compress a single file, but archive contains {} files",
-                    non_dir_entries.len()
-                )
-                .into());
-            }
-
-            let (name, _, data) = &non_dir_entries[0];
-
-            let level = match compression {
-                CompressionLevel::Store => 0,
-                CompressionLevel::Fast => 1,
-                CompressionLevel::Normal => 6,
-                CompressionLevel::Best => 9,
-            };
-
-            let compressed = oxiarc_archive::gzip::compress_with_filename(data, name, level)?;
-            write_file(output, &compressed)?;
-
-            if verbose && !quiet {
-                println!("  Added: {} ({} bytes)", name, data.len());
-            }
-        }
-        OutputFormat::Xz => {
-            // XZ can only compress a single file
-            let non_dir_entries: Vec<_> = entries.iter().filter(|(_, is_dir, _)| !is_dir).collect();
-
-            if non_dir_entries.len() != 1 {
-                return Err(format!(
-                    "XZ can only compress a single file, but archive contains {} files",
-                    non_dir_entries.len()
-                )
-                .into());
-            }
-
-            let (name, _, data) = &non_dir_entries[0];
-
-            let level = match compression {
-                CompressionLevel::Store => 0,
-                CompressionLevel::Fast => 1,
-                CompressionLevel::Normal => 6,
-                CompressionLevel::Best => 9,
-            };
-
-            let xz_writer = XzWriter::new(oxiarc_lzma::LzmaLevel::new(level));
-            let compressed = xz_writer.compress(data)?;
-            write_file(output, &compressed)?;
-
-            if verbose && !quiet {
-                println!("  Added: {} ({} bytes)", name, data.len());
-            }
-        }
-        OutputFormat::Lz4 => {
-            // LZ4 can only compress a single file
-            let non_dir_entries: Vec<_> = entries.iter().filter(|(_, is_dir, _)| !is_dir).collect();
-
-            if non_dir_entries.len() != 1 {
-                return Err(format!(
-                    "LZ4 can only compress a single file, but archive contains {} files",
-                    non_dir_entries.len()
-                )
-                .into());
-            }
-
-            let (name, _, data) = &non_dir_entries[0];
-
-            let mut compressed = Vec::new();
-            let mut lz4_writer = Lz4Writer::new(&mut compressed);
-            lz4_writer.write_compressed(data)?;
-            write_file(output, &compressed)?;
-
-            if verbose && !quiet {
-                println!("  Added: {} ({} bytes)", name, data.len());
-            }
-        }
-        OutputFormat::Bz2 => {
-            // Bzip2 can only compress a single file
-            let non_dir_entries: Vec<_> = entries.iter().filter(|(_, is_dir, _)| !is_dir).collect();
-
-            if non_dir_entries.len() != 1 {
-                return Err(format!(
-                    "Bzip2 can only compress a single file, but archive contains {} files",
-                    non_dir_entries.len()
-                )
-                .into());
-            }
-
-            let (name, _, data) = &non_dir_entries[0];
-
-            let level = match compression {
-                CompressionLevel::Store => 1,
-                CompressionLevel::Fast => 1,
-                CompressionLevel::Normal => 6,
-                CompressionLevel::Best => 9,
-            };
-
-            let bzip2_writer = Bzip2Writer::with_level(level);
-            let compressed = bzip2_writer.compress(data)?;
-            write_file(output, &compressed)?;
-
-            if verbose && !quiet {
-                println!("  Added: {} ({} bytes)", name, data.len());
-            }
-        }
-        OutputFormat::Zst => {
-            // Zstandard can only compress a single file
-            let non_dir_entries: Vec<_> = entries.iter().filter(|(_, is_dir, _)| !is_dir).collect();
-
-            if non_dir_entries.len() != 1 {
-                return Err(format!(
-                    "Zstandard can only compress a single file, but archive contains {} files",
-                    non_dir_entries.len()
-                )
-                .into());
-            }
-
-            let (name, _, data) = &non_dir_entries[0];
-
-            let zstd_writer = ZstdWriter::new();
-            let compressed = zstd_writer.compress(data)?;
-            write_file(output, &compressed)?;
-
-            if verbose && !quiet {
-                println!("  Added: {} ({} bytes)", name, data.len());
-            }
-        }
-        OutputFormat::Br => {
-            // Brotli can only compress a single file
-            let non_dir_entries: Vec<_> = entries.iter().filter(|(_, is_dir, _)| !is_dir).collect();
-
-            if non_dir_entries.len() != 1 {
-                return Err(format!(
-                    "Brotli can only compress a single file, but archive contains {} files",
-                    non_dir_entries.len()
-                )
-                .into());
-            }
-
-            let (name, _, data) = &non_dir_entries[0];
-
-            let quality = match compression {
-                CompressionLevel::Store => 0,
-                CompressionLevel::Fast => 1,
-                CompressionLevel::Normal => 6,
-                CompressionLevel::Best => 11,
-            };
-
-            let brotli_writer = BrotliWriter::with_quality(quality);
-            let compressed = brotli_writer.compress(data)?;
-            write_file(output, &compressed)?;
-
-            if verbose && !quiet {
-                println!("  Added: {} ({} bytes)", name, data.len());
-            }
-        }
-        OutputFormat::Snappy => {
-            // Snappy can only compress a single file
-            let non_dir_entries: Vec<_> = entries.iter().filter(|(_, is_dir, _)| !is_dir).collect();
-
-            if non_dir_entries.len() != 1 {
-                return Err(format!(
-                    "Snappy can only compress a single file, but archive contains {} files",
-                    non_dir_entries.len()
-                )
-                .into());
-            }
-
-            let (name, _, data) = &non_dir_entries[0];
-
-            let snappy_writer = SnappyWriter::new();
-            let compressed = snappy_writer.compress(data)?;
-            write_file(output, &compressed)?;
-
-            if verbose && !quiet {
-                println!("  Added: {} ({} bytes)", name, data.len());
-            }
-        }
+                Ok(())
+            })
+        })?;
     }
-
-    if !quiet {
-        println!("{}", styler.success("Conversion complete"));
-    }
+    out.info(styler.success("Conversion complete"));
     Ok(())
 }
 
-/// Extract all entries from an archive into memory.
-fn extract_all_entries<R: std::io::Read + std::io::Seek>(
-    reader: &mut R,
-    format: ArchiveFormat,
-    input_path: &Path,
-) -> Result<Vec<ExtractedEntry>, Box<dyn std::error::Error>> {
-    let mut entries = Vec::new();
-
-    match format {
-        ArchiveFormat::Zip => {
-            let mut zip = ZipReader::new(reader)?;
-            for entry in zip.entries().to_vec() {
-                let is_dir = entry.is_dir();
-                let name = entry.name.clone();
-                let data = if is_dir {
-                    Vec::new()
-                } else {
-                    zip.extract(&entry)?
-                };
-                entries.push((name, is_dir, data));
+/// The entries of `archive` in neutral form, each with the index of the
+/// entry that has its content.
+fn plan_entries(archive: &Archive, input: &str, out: &Out) -> Vec<(NewEntry, usize)> {
+    let fallback_time = time_of(input);
+    let mut entries = Vec::with_capacity(archive.items.len());
+    for (index, item) in archive.items.iter().enumerate() {
+        let mut source = index;
+        let mut item = item;
+        // Hard links exist in TAR only; elsewhere they become copies.
+        if item.entry.entry_type == EntryType::Hardlink {
+            if let Some(found) = archive.link_source(index) {
+                source = found;
+                item = &archive.items[found];
             }
         }
-        ArchiveFormat::Tar => {
-            let mut tar = oxiarc_archive::TarReader::new(reader)?;
-            for entry in tar.entries().to_vec() {
-                let is_dir = entry.is_dir();
-                let name = entry.name.clone();
-                let data = if is_dir {
-                    Vec::new()
-                } else {
-                    tar.extract_to_vec(&entry)?
-                };
-                entries.push((name, is_dir, data));
+        let name = archive.items[index]
+            .name()
+            .trim_end_matches('/')
+            .to_string();
+        if name.is_empty() || name == "." {
+            continue;
+        }
+        let kind = match item.entry.entry_type {
+            EntryType::File => Kind::File,
+            EntryType::Directory => Kind::Directory,
+            EntryType::Symlink => Kind::Symlink(item.link_target().unwrap_or_default()),
+            _ => {
+                out.warn(format_args!(
+                    "{name}: a {} cannot be converted; left out",
+                    if item.entry.entry_type == EntryType::Hardlink {
+                        "hard link without its file"
+                    } else {
+                        "device or named pipe"
+                    }
+                ));
+                continue;
             }
-        }
-        ArchiveFormat::Lzh => {
-            let mut lzh = oxiarc_archive::LzhReader::new(reader)?;
-            for entry in lzh.entries().to_vec() {
-                let is_dir = entry.is_dir();
-                let name = entry.name.clone();
-                let data = if is_dir {
-                    Vec::new()
-                } else {
-                    lzh.extract_to_vec(&entry)?
-                };
-                entries.push((name, is_dir, data));
-            }
-        }
-        ArchiveFormat::Gzip => {
-            let mut gzip = oxiarc_archive::GzipReader::new(reader)?;
-            let data = gzip.decompress()?;
-
-            // Use original filename if available, otherwise use input filename without .gz
-            let name = gzip.header().filename.clone().unwrap_or_else(|| {
-                input_path
-                    .file_stem()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()
-            });
-
-            entries.push((name, false, data));
-        }
-        ArchiveFormat::Xz => {
-            let data = oxiarc_archive::xz::decompress(reader)?;
-
-            // Use input filename without .xz extension
-            let name = input_path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-
-            entries.push((name, false, data));
-        }
-        ArchiveFormat::Lz4 => {
-            let mut lz4 = Lz4Reader::new(reader)?;
-            let data = lz4.decompress()?;
-
-            // Use input filename without .lz4 extension
-            let name = input_path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-
-            entries.push((name, false, data));
-        }
-        ArchiveFormat::Zstd => {
-            let mut zstd = ZstdReader::new(reader)?;
-            let data = zstd.decompress()?;
-
-            // Use input filename without .zst extension
-            let name = input_path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-
-            entries.push((name, false, data));
-        }
-        ArchiveFormat::Bzip2 => {
-            let mut bzip2 = Bzip2Reader::new(reader)?;
-            let data = bzip2.decompress()?;
-
-            // Use input filename without .bz2 extension
-            let name = input_path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-
-            entries.push((name, false, data));
-        }
-        ArchiveFormat::Brotli => {
-            let mut brotli = BrotliReader::new(reader)?;
-            let data = brotli.decompress()?;
-
-            // Use input filename without .br extension
-            let name = input_path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-
-            entries.push((name, false, data));
-        }
-        ArchiveFormat::Snappy => {
-            let mut snappy = SnappyReader::new(reader)?;
-            let data = snappy.decompress()?;
-
-            // Use input filename without .sz extension
-            let name = input_path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned();
-
-            entries.push((name, false, data));
-        }
-        ArchiveFormat::SevenZip => {
-            let mut sevenz = SevenZReader::new(reader)?;
-            let sevenz_entries: Vec<_> = sevenz.sevenz_entries().to_vec();
-
-            for (i, entry) in sevenz_entries.iter().enumerate() {
-                let is_dir = entry.is_dir;
-                let name = entry.name.clone();
-                let data = if is_dir {
-                    Vec::new()
-                } else {
-                    sevenz.extract(i)?
-                };
-                entries.push((name, is_dir, data));
-            }
-        }
-        ArchiveFormat::Cab => {
-            let mut cab = CabReader::new(reader)?;
-            let cab_entries: Vec<_> = cab.entries().to_vec();
-
-            for entry in &cab_entries {
-                let is_dir = entry.is_dir();
-                let name = entry.name.clone();
-                let data = if is_dir {
-                    Vec::new()
-                } else {
-                    cab.extract(entry)?
-                };
-                entries.push((name, is_dir, data));
-            }
-        }
-        _ => {
-            let hint = crate::utils::image_format_hint(reader);
-            return Err(format!("Cannot read entries from {} format{hint}", format).into());
-        }
+        };
+        let default_mode = match kind {
+            Kind::File => 0o644,
+            Kind::Directory => 0o755,
+            Kind::Symlink(_) => 0o777,
+        };
+        let entry = NewEntry {
+            name,
+            kind,
+            mode: item.mode.unwrap_or(default_mode),
+            modified: item.entry.modified.unwrap_or(fallback_time),
+            stored: false,
+            plain: false,
+        };
+        entries.push((entry, source));
     }
+    // Of several entries with one name (`add` to a TAR makes them) the last
+    // counts, and other formats have no use for the rest.
+    let mut names = HashSet::new();
+    let mut kept: Vec<_> = entries
+        .into_iter()
+        .rev()
+        .filter(|(entry, _)| names.insert(entry.name.clone()))
+        .collect();
+    kept.reverse();
+    kept
+}
 
-    Ok(entries)
+fn convert_to_stream(
+    args: &ConvertArgs<'_>,
+    archive: &mut Archive,
+    codec: crate::codec::Codec,
+    destination: Destination<'_>,
+    out: &mut Out,
+) -> CliResult<()> {
+    let files: Vec<usize> = archive
+        .items
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| !item.is_dir())
+        .map(|(index, _)| index)
+        .collect();
+    let &[index] = &files[..] else {
+        return Err(CliError::failure(format!(
+            "{} can only compress a single file, but archive contains {} files",
+            codec.archive_format(),
+            files.len()
+        )));
+    };
+    let item = &archive.items[index];
+    let name = item
+        .name()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    let modified = if args.reproducible {
+        reproducible_time()?
+    } else {
+        item.entry.modified.unwrap_or_else(|| time_of(args.input))
+    };
+    let mtime = u32::try_from(unix_secs(modified)).unwrap_or(0);
+    let data = archive.read(index)?;
+    let packed = codec.encode(&data, args.level, Some(&name), mtime)?;
+    destination.write(out, |writer| Ok(writer.write_all(&packed)?))?;
+    if args.verbose {
+        out.info(format_args!("  Added: {name} ({} bytes)", data.len()));
+    }
+    Ok(())
 }

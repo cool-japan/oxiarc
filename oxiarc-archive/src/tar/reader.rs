@@ -58,6 +58,12 @@ pub struct TarReader<R: Read + Seek> {
     /// header metadata — uid, gid, uname, gname, mtime, linkname, mode —
     /// and pass it to [`super::writer::TarWriter::add_entry_from_header`] without loss.
     headers: Vec<TarHeader>,
+    /// Block range of each entry, from its first extended header to the end
+    /// of its padded data; index-aligned with `entries`.
+    spans: Vec<(u64, u64)>,
+    /// Global extended headers: the index of the entry that follows each,
+    /// and its block range.
+    globals: Vec<(usize, u64, u64)>,
     /// Optional progress handle.
     progress: Option<ProgressHandle>,
     /// Per-entry sparse maps, keyed by `entry.offset` (= data offset).
@@ -76,6 +82,15 @@ pub struct TarReader<R: Read + Seek> {
     /// Accumulated non-fatal warnings emitted while operating in
     /// lenient mode.
     warnings: Vec<LenientWarning>,
+}
+
+/// What scanning an archive yields; the first three are index-aligned.
+struct ScannedEntries {
+    entries: Vec<Entry>,
+    headers: Vec<TarHeader>,
+    spans: Vec<(u64, u64)>,
+    globals: Vec<(usize, u64, u64)>,
+    sparse_maps: SparseMapTable,
 }
 
 impl<R: Read + Seek> TarReader<R> {
@@ -103,12 +118,19 @@ impl<R: Read + Seek> TarReader<R> {
     /// ```
     pub fn new(mut reader: R) -> Result<Self> {
         let mut warnings = Vec::new();
-        let (entries, headers, sparse_maps) =
-            Self::read_entries(&mut reader, None, false, &mut warnings)?;
+        let ScannedEntries {
+            entries,
+            headers,
+            spans,
+            globals,
+            sparse_maps,
+        } = Self::read_entries(&mut reader, None, false, &mut warnings)?;
         Ok(Self {
             reader,
             entries,
             headers,
+            spans,
+            globals,
             progress: None,
             sparse_maps,
             lenient: false,
@@ -124,12 +146,19 @@ impl<R: Read + Seek> TarReader<R> {
     /// that the default (strict) scanner cannot tolerate.
     pub fn new_lenient(mut reader: R) -> Result<Self> {
         let mut warnings = Vec::new();
-        let (entries, headers, sparse_maps) =
-            Self::read_entries(&mut reader, None, true, &mut warnings)?;
+        let ScannedEntries {
+            entries,
+            headers,
+            spans,
+            globals,
+            sparse_maps,
+        } = Self::read_entries(&mut reader, None, true, &mut warnings)?;
         Ok(Self {
             reader,
             entries,
             headers,
+            spans,
+            globals,
             progress: None,
             sparse_maps,
             lenient: true,
@@ -140,12 +169,19 @@ impl<R: Read + Seek> TarReader<R> {
     /// Create a new TAR reader with progress reporting during entry scanning.
     pub fn new_with_progress(mut reader: R, handle: ProgressHandle) -> Result<Self> {
         let mut warnings = Vec::new();
-        let (entries, headers, sparse_maps) =
-            Self::read_entries(&mut reader, Some(&handle), false, &mut warnings)?;
+        let ScannedEntries {
+            entries,
+            headers,
+            spans,
+            globals,
+            sparse_maps,
+        } = Self::read_entries(&mut reader, Some(&handle), false, &mut warnings)?;
         Ok(Self {
             reader,
             entries,
             headers,
+            spans,
+            globals,
             progress: Some(handle),
             sparse_maps,
             lenient: false,
@@ -196,8 +232,13 @@ impl<R: Read + Seek> TarReader<R> {
         progress: Option<&ProgressHandle>,
         lenient: bool,
         warnings: &mut Vec<LenientWarning>,
-    ) -> Result<(Vec<Entry>, Vec<TarHeader>, SparseMapTable)> {
+    ) -> Result<ScannedEntries> {
         let mut entries = Vec::new();
+        let mut spans: Vec<(u64, u64)> = Vec::new();
+        let mut globals: Vec<(usize, u64, u64)> = Vec::new();
+        // Where the entry being read began, once an extended header for it
+        // has been seen.
+        let mut pending_start: Option<u64> = None;
         let mut headers: Vec<TarHeader> = Vec::new();
         let mut sparse_maps: SparseMapTable = HashMap::new();
         let mut offset = 0u64;
@@ -297,6 +338,13 @@ impl<R: Read + Seek> TarReader<R> {
 
             match TarHeader::from_block(&block)? {
                 Some(mut header) => {
+                    let is_global = header.is_pax_global_header();
+                    let entry_start = if is_global {
+                        offset
+                    } else {
+                        *pending_start.get_or_insert(offset)
+                    };
+
                     // Handle special header types
                     if header.is_pax_header() || header.is_pax_global_header() {
                         // Read PAX extended header data
@@ -314,6 +362,9 @@ impl<R: Read + Seek> TarReader<R> {
                         // Update offset and continue to next header
                         let data_blocks = header.size.div_ceil(BLOCK_SIZE as u64);
                         offset += BLOCK_SIZE as u64 + data_blocks * BLOCK_SIZE as u64;
+                        if is_global {
+                            globals.push((entries.len(), entry_start, offset));
+                        }
                         continue;
                     }
 
@@ -387,6 +438,8 @@ impl<R: Read + Seek> TarReader<R> {
                         reader.seek(SeekFrom::Current(skip_bytes as i64))?;
 
                         offset += BLOCK_SIZE as u64 + cont_bytes + skip_bytes;
+                        spans.push((entry_start, offset));
+                        pending_start = None;
                         continue;
                     }
 
@@ -489,6 +542,8 @@ impl<R: Read + Seek> TarReader<R> {
                     reader.seek(SeekFrom::Current(stored_bytes as i64))?;
 
                     offset += BLOCK_SIZE as u64 + preamble_bytes + stored_bytes;
+                    spans.push((entry_start, offset));
+                    pending_start = None;
                 }
                 None => break, // End of archive
             }
@@ -498,7 +553,13 @@ impl<R: Read + Seek> TarReader<R> {
             handle.on_finish();
         }
 
-        Ok((entries, headers, sparse_maps))
+        Ok(ScannedEntries {
+            entries,
+            headers,
+            spans,
+            globals,
+            sparse_maps,
+        })
     }
 
     /// Read header data (for PAX extended headers and GNU long name/link).
@@ -562,6 +623,75 @@ impl<R: Read + Seek> TarReader<R> {
             .zip(self.headers.iter())
             .find(|(e, _)| e.offset == entry.offset)
             .map(|(_, h)| h)
+    }
+
+    /// The raw header of the entry at `index`, with extended (PAX and GNU)
+    /// names and attributes already applied.
+    pub fn header(&self, index: usize) -> Option<&TarHeader> {
+        self.headers.get(index)
+    }
+
+    /// Copy the entry at `index` to `writer` block for block: its extended
+    /// headers, its header, and its padded data, exactly as they are stored.
+    /// Returns the number of bytes copied.
+    ///
+    /// Pair this with [`TarWriter::add_raw_blocks`] to rewrite an archive
+    /// without disturbing the entries that do not change.
+    ///
+    /// [`TarWriter::add_raw_blocks`]: super::TarWriter::add_raw_blocks
+    ///
+    /// ```
+    /// use oxiarc_archive::{TarReader, TarWriter};
+    /// use std::io::Cursor;
+    ///
+    /// let mut w = TarWriter::new(Vec::new());
+    /// w.add_file("a.txt", b"payload")?;
+    /// let original = w.into_inner()?;
+    ///
+    /// let mut r = TarReader::new(Cursor::new(&original))?;
+    /// let mut blocks = Vec::new();
+    /// r.copy_raw(0, &mut blocks)?;
+    /// let mut w = TarWriter::new(Vec::new());
+    /// w.add_raw_blocks(&blocks)?;
+    /// assert_eq!(w.into_inner()?, original);
+    /// # Ok::<(), oxiarc_core::error::OxiArcError>(())
+    /// ```
+    pub fn copy_raw<W: Write>(&mut self, index: usize, writer: &mut W) -> Result<u64> {
+        let (start, end) = *self
+            .spans
+            .get(index)
+            .ok_or_else(|| OxiArcError::entry_not_found(format!("#{index}")))?;
+        self.copy_span(start, end, writer)
+    }
+
+    /// Copy the global extended headers that sit directly in front of the
+    /// entry at `index` (or, for `index == entries().len()`, at the end).
+    /// They apply to every later entry and are not part of
+    /// [`TarReader::copy_raw`]'s output. Returns the number of bytes copied.
+    pub fn copy_raw_globals<W: Write>(&mut self, index: usize, writer: &mut W) -> Result<u64> {
+        let spans: Vec<(u64, u64)> = self
+            .globals
+            .iter()
+            .filter(|(before, _, _)| *before == index)
+            .map(|(_, start, end)| (*start, *end))
+            .collect();
+        let mut copied = 0;
+        for (start, end) in spans {
+            copied += self.copy_span(start, end, writer)?;
+        }
+        Ok(copied)
+    }
+
+    fn copy_span<W: Write>(&mut self, start: u64, end: u64, writer: &mut W) -> Result<u64> {
+        self.reader.seek(SeekFrom::Start(start))?;
+        let wanted = end.saturating_sub(start);
+        let copied = std::io::copy(&mut (&mut self.reader).take(wanted), writer)?;
+        if copied != wanted {
+            return Err(OxiArcError::unexpected_eof(
+                usize::try_from(wanted - copied).unwrap_or(usize::MAX),
+            ));
+        }
+        Ok(copied)
     }
 
     /// Extract an entry to a writer.

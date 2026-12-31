@@ -154,6 +154,11 @@ pub struct XzReader<R: Read> {
     /// *during* decoding (after every LZMA2 chunk), so a decompression bomb
     /// is rejected before its output is materialised.
     max_output: Option<u64>,
+    /// Stop decoding once this many bytes are available, set only by
+    /// [`Self::decompress_prefix`].
+    prefix_len: Option<usize>,
+    /// Whether `prefix_len` cut the current block short.
+    prefix_reached: bool,
     /// Uncompressed bytes produced by blocks completed so far. Used both
     /// for the running budget check and for progress reporting.
     produced: u64,
@@ -219,6 +224,8 @@ impl<R: Read> XzReader<R> {
             bytes_processed: 0,
             index_size: 0,
             max_output: None,
+            prefix_len: None,
+            prefix_reached: false,
             produced: 0,
             lzma2_cache: None,
             #[cfg(test)]
@@ -308,6 +315,32 @@ impl<R: Read> XzReader<R> {
             handle.on_finish();
         }
 
+        Ok(output)
+    }
+
+    /// Decode just enough of the first stream to return its first `len`
+    /// bytes, or all of it when it is shorter.
+    ///
+    /// Meant for looking at what is inside before deciding how to handle
+    /// it: the cost is one LZMA2 chunk (at most 2 MiB of output), not the
+    /// whole stream. Nothing after those bytes is examined, so the block
+    /// checksum is *not* verified. If a branch-conversion filter is in use,
+    /// the last few bytes may differ from the real content.
+    ///
+    /// ```
+    /// use oxiarc_lzma::xz::{self, XzReader};
+    ///
+    /// let data = vec![7u8; 3_000_000];
+    /// let packed = xz::compress(&data, 1)?;
+    /// let head = XzReader::new(&packed[..])?.decompress_prefix(512)?;
+    /// assert_eq!(head, vec![7u8; 512]);
+    /// # Ok::<(), oxiarc_core::error::OxiArcError>(())
+    /// ```
+    pub fn decompress_prefix(mut self, len: usize) -> Result<Vec<u8>> {
+        self.prefix_len = Some(len);
+        let mut output = Vec::new();
+        self.decompress_stream(&mut output)?;
+        output.truncate(len);
         Ok(output)
     }
 
@@ -574,6 +607,10 @@ impl<R: Read> XzReader<R> {
             for filter in non_last_filters.iter().rev() {
                 filter.decode(&mut block_data);
             }
+            if self.prefix_reached {
+                output.extend_from_slice(&block_data);
+                return Ok(());
+            }
             // The check covers the original (unfiltered) block data, so it
             // is verified only now.
             self.verify_check(&block_data, &block_check)?;
@@ -751,6 +788,9 @@ impl<R: Read> XzReader<R> {
 
         // Decompress LZMA2 (budget-checked chunk by chunk)
         let (data, consumed) = self.decode_lzma2_payload(&compressed, dict_size)?;
+        if self.prefix_reached {
+            return Ok((data, Vec::new()));
+        }
         // xz spec §3.3: the Compressed Size field is the exact size of the
         // Compressed Data field, so the filter chain must consume all of it.
         // Ignoring a shorter consumption would silently accept trailing
@@ -850,6 +890,9 @@ impl<R: Read> XzReader<R> {
         // `LZMA_CHECK_NONE` stream, which is exactly what libtiff writes,
         // nothing else in the format would notice.
         let (data, consumed) = self.decode_lzma2_payload(&compressed, dict_size)?;
+        if self.prefix_reached {
+            return Ok((data, Vec::new()));
+        }
         if consumed != compressed.len() {
             return Err(OxiArcError::corrupted(
                 0,
@@ -992,6 +1035,12 @@ impl<R: Read> XzReader<R> {
                 }
                 if !more {
                     return Ok(());
+                }
+                if let Some(len) = self.prefix_len {
+                    if self.produced.saturating_add(data.len() as u64) >= len as u64 {
+                        self.prefix_reached = true;
+                        return Ok(());
+                    }
                 }
             }
         })();

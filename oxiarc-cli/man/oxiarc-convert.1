@@ -1,16 +1,16 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH oxiarc-convert 1  "oxiarc-convert 0.4.2" 
+.TH oxiarc-convert 1  "oxiarc-convert 0.4.3" 
 .SH NAME
 oxiarc\-convert \- Convert archive to another format
 .SH SYNOPSIS
-\fBoxiarc\-convert\fR [\fB\-f\fR|\fB\-\-format\fR] [\fB\-l\fR|\fB\-\-compression\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIINPUT\fR> <\fIOUTPUT\fR> 
+\fBoxiarc\-convert\fR [\fB\-f\fR|\fB\-\-format\fR] [\fB\-l\fR|\fB\-\-compression\fR] [\fB\-\-reproducible\fR] [\fB\-\-password\fR] [\fB\-\-limit\fR] [\fB\-\-strict\-limits\fR] [\fB\-\-memory\-limit\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIINPUT\fR> <\fIOUTPUT\fR> 
 .SH DESCRIPTION
 Convert archive to another format
 .SH OPTIONS
 .TP
 \fB\-f\fR, \fB\-\-format\fR \fI<FORMAT>\fR
-Output format (zip, tar, gzip, lzh, xz, lz4, br, snappy) \- auto\-detected from extension if not specified
+Output format \- auto\-detected from extension if not specified
 .br
 
 .br
@@ -36,6 +36,20 @@ zst: Zstandard compressed file
 br: Brotli compressed file
 .IP \(bu 2
 snappy: Snappy compressed file
+.IP \(bu 2
+tar.gz: Compressed TAR archive
+.IP \(bu 2
+tar.xz: Compressed TAR archive
+.IP \(bu 2
+tar.bz2: Compressed TAR archive
+.IP \(bu 2
+tar.zst: Compressed TAR archive
+.IP \(bu 2
+tar.lz4: Compressed TAR archive
+.IP \(bu 2
+tar.br: Compressed TAR archive
+.IP \(bu 2
+tar.sz: Compressed TAR archive
 .RE
 .TP
 \fB\-l\fR, \fB\-\-compression\fR \fI<COMPRESSION>\fR [default: normal]
@@ -55,6 +69,21 @@ normal: Normal compression (default)
 best: Best compression
 .RE
 .TP
+\fB\-\-reproducible\fR
+Make the result depend on names and contents only, as for create
+.TP
+\fB\-\-password\fR \fI<PASSWORD>\fR
+Password for encrypted entries (prompts interactively if omitted). The output is not encrypted
+.TP
+\fB\-\-limit\fR \fI<NAME=NUMBER>\fR
+Set a limit: entries, entry\-bytes, total\-bytes, ratio or depth (nested archives). Repeatable; "none" removes a limit set by \-\-strict\-limits. Byte limits accept a k, M or G suffix
+.TP
+\fB\-\-strict\-limits\fR
+Use a set of limits meant for files from an unknown source
+.TP
+\fB\-\-memory\-limit\fR \fI<SIZE>\fR
+Refuse entries larger than this when unpacked (e.g. 100M, 512K, 1G); same as \-\-limit entry\-bytes=SIZE
+.TP
 \fB\-v\fR, \fB\-\-verbose\fR
 Verbose output
 .TP
@@ -65,9 +94,9 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 Print version
 .TP
 <\fIINPUT\fR>
-Input archive file
+Input archive file (use "\-" for stdin)
 .TP
 <\fIOUTPUT\fR>
-Output archive file
+Output archive file (use "\-" for stdout)
 .SH VERSION
-v0.4.2
+v0.4.3

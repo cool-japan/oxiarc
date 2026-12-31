@@ -1,10 +1,10 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH oxiarc-list 1  "oxiarc-list 0.4.2" 
+.TH oxiarc-list 1  "oxiarc-list 0.4.3" 
 .SH NAME
 oxiarc\-list \- List contents of an archive
 .SH SYNOPSIS
-\fBoxiarc\-list\fR [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-j\fR|\fB\-\-json\fR] [\fB\-T\fR|\fB\-\-tree\fR] [\fB\-s\fR|\fB\-\-sort\fR] [\fB\-r\fR|\fB\-\-reverse\fR] [\fB\-I\fR|\fB\-\-include\fR] [\fB\-X\fR|\fB\-\-exclude\fR] [\fB\-\-lenient\fR] [\fB\-\-memory\-limit\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> 
+\fBoxiarc\-list\fR [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-j\fR|\fB\-\-json\fR] [\fB\-T\fR|\fB\-\-tree\fR] [\fB\-s\fR|\fB\-\-sort\fR] [\fB\-r\fR|\fB\-\-reverse\fR] [\fB\-I\fR|\fB\-\-include\fR] [\fB\-X\fR|\fB\-\-exclude\fR] [\fB\-f\fR|\fB\-\-format\fR] [\fB\-\-lenient\fR] [\fB\-\-limit\fR] [\fB\-\-strict\-limits\fR] [\fB\-\-memory\-limit\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> 
 .SH DESCRIPTION
 List contents of an archive
 .SH OPTIONS
@@ -19,7 +19,7 @@ Output as JSON (machine\-readable)
 Display as directory tree
 .TP
 \fB\-s\fR, \fB\-\-sort\fR \fI<SORT>\fR [default: name]
-Sort entries by: name, size, date, or ratio
+Sort entries by: name, size, date, or ratio; or none, to keep the order of the archive
 .br
 
 .br
@@ -33,22 +33,73 @@ size: Sort by file size
 date: Sort by modification date
 .IP \(bu 2
 ratio: Sort by compression ratio (compressed_size / original_size)
+.IP \(bu 2
+none: Keep the order of the archive
 .RE
 .TP
 \fB\-r\fR, \fB\-\-reverse\fR
 Reverse sort order
 .TP
-\fB\-I\fR, \fB\-\-include\fR \fI<INCLUDE>\fR
-Include only files matching pattern (glob syntax: *.txt, src/**/*)
+\fB\-I\fR, \fB\-\-include\fR \fI<GLOB>\fR
+Include only entries matching this name or glob (*.txt, src/*). Repeatable
 .TP
-\fB\-X\fR, \fB\-\-exclude\fR \fI<EXCLUDE>\fR
-Exclude files matching pattern (glob syntax)
+\fB\-X\fR, \fB\-\-exclude\fR \fI<GLOB>\fR
+Exclude entries matching this name or glob. Repeatable
+.TP
+\fB\-f\fR, \fB\-\-format\fR \fI<FORMAT>\fR
+Format of the input, if it cannot be recognised (br, snappy)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+zip: ZIP archive
+.IP \(bu 2
+tar: TAR archive
+.IP \(bu 2
+gzip: GZIP compressed file
+.IP \(bu 2
+lzh: LZH archive
+.IP \(bu 2
+xz: XZ compressed file
+.IP \(bu 2
+lz4: LZ4 compressed file
+.IP \(bu 2
+bz2: Bzip2 compressed file
+.IP \(bu 2
+zst: Zstandard compressed file
+.IP \(bu 2
+br: Brotli compressed file
+.IP \(bu 2
+snappy: Snappy compressed file
+.IP \(bu 2
+tar.gz: Compressed TAR archive
+.IP \(bu 2
+tar.xz: Compressed TAR archive
+.IP \(bu 2
+tar.bz2: Compressed TAR archive
+.IP \(bu 2
+tar.zst: Compressed TAR archive
+.IP \(bu 2
+tar.lz4: Compressed TAR archive
+.IP \(bu 2
+tar.br: Compressed TAR archive
+.IP \(bu 2
+tar.sz: Compressed TAR archive
+.RE
 .TP
 \fB\-\-lenient\fR
 Continue on corruption when reading the archive (emit warnings to stderr)
 .TP
-\fB\-\-memory\-limit\fR \fI<MEMORY_LIMIT>\fR
-Refuse to extract entries exceeding this memory limit (e.g. 100M, 512K, 1G)
+\fB\-\-limit\fR \fI<NAME=NUMBER>\fR
+Set a limit: entries, entry\-bytes, total\-bytes, ratio or depth (nested archives). Repeatable; "none" removes a limit set by \-\-strict\-limits. Byte limits accept a k, M or G suffix
+.TP
+\fB\-\-strict\-limits\fR
+Use a set of limits meant for files from an unknown source
+.TP
+\fB\-\-memory\-limit\fR \fI<SIZE>\fR
+Refuse entries larger than this when unpacked (e.g. 100M, 512K, 1G); same as \-\-limit entry\-bytes=SIZE
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help (see a summary with \*(Aq\-h\*(Aq)
@@ -59,4 +110,4 @@ Print version
 <\fIARCHIVE\fR>
 Archive file to list (use "\-" for stdin)
 .SH VERSION
-v0.4.2
+v0.4.3

@@ -3,14 +3,14 @@
 ## Supported Versions
 
 OxiArc follows [Semantic Versioning](https://semver.org/). Security fixes are
-made against the latest `0.3.x` release. There is no long-term-support branch
+made against the latest `0.4.x` release. There is no long-term-support branch
 prior to a 1.0 release; users should upgrade to the latest published version
 to receive fixes.
 
 | Version | Supported          |
 | ------- | ------------------ |
-| 0.3.x   | :white_check_mark: |
-| < 0.3   | :x:                |
+| 0.4.x   | :white_check_mark: |
+| < 0.4   | :x:                |
 
 ## Reporting a Vulnerability
 

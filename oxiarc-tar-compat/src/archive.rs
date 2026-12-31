@@ -134,7 +134,8 @@ impl<R: ?Sized + Read> Archive<R> {
 
     /// Unpacks the contents tarball into the specified `dst`.
     ///
-    /// Entries whose path would escape `dst` are skipped.
+    /// Entries whose path would escape `dst` are skipped; see
+    /// [`Entry::unpack_in`] for how links are treated.
     ///
     /// # Errors
     ///
@@ -448,7 +449,12 @@ impl<R: ?Sized + Read> Entry<'_, R> {
     ///
     /// Filesystem or read errors.
     pub fn unpack<P: AsRef<Path>>(&mut self, dst: P) -> io::Result<Unpacked> {
-        let dst = dst.as_ref();
+        self.unpack_to(dst.as_ref(), None)
+    }
+
+    /// Unpack to `dst`. Within `base`, if given, hard links are looked up
+    /// there and have to stay there.
+    fn unpack_to(&mut self, dst: &Path, base: Option<&Path>) -> io::Result<Unpacked> {
         let ty = self.header.entry_type();
         if ty.is_dir() {
             fs::create_dir_all(dst)?;
@@ -459,6 +465,10 @@ impl<R: ?Sized + Read> Entry<'_, R> {
                 .link_name()?
                 .ok_or_else(|| other("link entry without a target"))?
                 .into_owned();
+            let target = match base {
+                Some(base) if ty.is_hard_link() => hard_link_source(base, &target)?,
+                _ => target,
+            };
             if self.archive.overwrite && fs::symlink_metadata(dst).is_ok() {
                 fs::remove_file(dst)?;
             }
@@ -469,24 +479,33 @@ impl<R: ?Sized + Read> Entry<'_, R> {
                 } else {
                     fs::hard_link(&target, dst)?;
                 }
+                return Ok(Unpacked::Other);
             }
             #[cfg(not(unix))]
             {
                 let _ = target;
                 return Err(other("links are not supported on this platform"));
             }
-            return Ok(Unpacked::Other);
         }
         if !(ty.is_file() || ty.is_contiguous()) {
             return Ok(Unpacked::Other);
         }
-        if !self.archive.overwrite && dst.exists() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("{} already exists", dst.display()),
-            ));
+        // The existing file is removed rather than opened: it may be a link
+        // to something that is not to be changed.
+        match fs::symlink_metadata(dst) {
+            Ok(_) if !self.archive.overwrite => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("{} already exists", dst.display()),
+                ));
+            }
+            Ok(meta) if !meta.is_dir() => fs::remove_file(dst)?,
+            _ => {}
         }
-        let mut file = fs::File::create(dst)?;
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(dst)?;
         io::copy(self, &mut file)?;
         #[cfg(unix)]
         if let Ok(mode) = self.header.mode() {
@@ -496,7 +515,7 @@ impl<R: ?Sized + Read> Entry<'_, R> {
             } else {
                 mode & 0o777
             };
-            fs::set_permissions(dst, fs::Permissions::from_mode(mode))?;
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
         }
         if self.archive.preserve_mtime {
             if let Ok(mtime) = self.header.mtime() {
@@ -510,6 +529,11 @@ impl<R: ?Sized + Read> Entry<'_, R> {
     /// Extracts this file under the specified path, avoiding security
     /// issues: entries with absolute paths or `..` escaping `dst` are
     /// skipped (returns `Ok(false)`).
+    ///
+    /// Symbolic links are created whatever they point to, but nothing is
+    /// written through one that leads out of `dst`: an entry below such a
+    /// link is an error, and one in its place replaces it. The target of a
+    /// hard link is looked up in `dst` and has to be there.
     ///
     /// # Errors
     ///
@@ -529,11 +553,63 @@ impl<R: ?Sized + Read> Entry<'_, R> {
         if file_dst == dst.as_ref() {
             return Ok(true);
         }
+        fs::create_dir_all(dst.as_ref())?;
+        let base = dst.as_ref().canonicalize()?;
         if let Some(parent) = file_dst.parent() {
-            fs::create_dir_all(parent)?;
+            create_dirs_inside(&base, dst.as_ref(), parent)?;
         }
-        self.unpack(&file_dst)?;
+        self.unpack_to(&file_dst, Some(&base))?;
         Ok(true)
+    }
+}
+
+/// Create the directories from `root` down to `dir`, and fail as soon as one
+/// of them turns out to lead out of `base`, the real path of `root`.
+fn create_dirs_inside(base: &Path, root: &Path, dir: &Path) -> io::Result<()> {
+    let mut path = root.to_path_buf();
+    for part in dir
+        .strip_prefix(root)
+        .map_err(io::Error::other)?
+        .components()
+    {
+        path.push(part);
+        match fs::create_dir(&path) {
+            Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        if !path.canonicalize()?.starts_with(base) {
+            return Err(io::Error::other(format!(
+                "{} leads out of the destination directory",
+                path.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The file in `base` that a hard link to `target` means.
+fn hard_link_source(base: &Path, target: &Path) -> io::Result<PathBuf> {
+    let mut path = base.to_path_buf();
+    for part in target.components() {
+        match part {
+            Component::Prefix(..) | Component::RootDir | Component::CurDir => {}
+            Component::ParentDir => {
+                return Err(io::Error::other(format!(
+                    "hard link to {} leads out of the destination directory",
+                    target.display()
+                )));
+            }
+            Component::Normal(part) => path.push(part),
+        }
+    }
+    let real = path.canonicalize()?;
+    if real.starts_with(base) {
+        Ok(real)
+    } else {
+        Err(io::Error::other(format!(
+            "hard link to {} leads out of the destination directory",
+            target.display()
+        )))
     }
 }
 

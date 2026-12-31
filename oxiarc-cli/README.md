@@ -7,21 +7,26 @@ Command-line interface for OxiArc - The Oxidized Archiver.
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
 ![Status](https://img.shields.io/badge/status-Stable-brightgreen)
 
-**Version: 0.4.3 (2026-09-08) | 124 tests passing**
+**Version: 0.4.3 (Unreleased) | 191 tests passing**
 
 
 ## Features
 
 - List, extract, create, append to, convert, and test archives in ZIP, GZIP, TAR, LZH, XZ, 7z, CAB, LZ4, Zstandard, Bzip2, Brotli, Snappy, and ISO 9660 formats
-- Dry-run mode for previewing operations
-- Opt-in progress bar on `extract` (`--progress`/`-P`, off by default), include/exclude filters, JSON output
+- `cat`, `put` and `exec`: read, store and transform single entries through pipes, without temporary files; everything not touched is copied as it is stored
+- A compressed TAR (`.tar.gz`, `.tgz`, `.tar.zst`, …) is one archive for every command
+- Extraction never writes outside the output directory, not even through symbolic links
+- Permissions, modification times and links survive `create`, `add`, `convert` and `extract -p`, in every time zone
+- `create --reproducible` and `convert --reproducible`: same input, same bytes (`SOURCE_DATE_EPOCH` is honoured)
+- EPUB, OpenDocument and ASiC-E are written with `mimetype` first and stored; DOCX, XLSX, PPTX, JAR, KMZ, CBZ and wheels are accepted as ZIP
+- `--limit KEY=VALUE` and `--strict-limits` against decompression bombs, checked against the bytes actually unpacked
+- JSON output of `list`, `info`, `detect`, `test` and `exec`; documented [exit codes](#exit-codes)
+- Results go to stdout, messages to stderr; `-` stands for stdin or stdout; a reader that closes the pipe early is not an error
+- Dry-run mode for previewing operations; opt-in progress bar on `extract` (`--progress`/`-P`)
 - Global `--quiet`/`-q` and `--color {auto,always,never}` flags
 - Shell completions for bash, zsh, fish, PowerShell; `man/` troff man pages for every subcommand
-- `--memory-limit <BYTES>` option for `extract` and `list` (accepts human-friendly sizes: `100M`, `1G`, etc.) (new in 0.2.8)
-- `-` (stdin) accepted as the archive argument by `list`, `extract`, `test`, `info`, and `detect`
-- Symlink-aware directory traversal for `create`/`add` (never follows symlinks, cycle-safe via a visited-canonical-path guard) and real-symlink creation on `extract`
 - `convert` refuses to silently overwrite an existing output file
-- `detect`/`info` also recognise PNG, JPEG and TIFF images by magic (a CLI-layer fallback over `oxiarc-png`/`oxiarc-jpeg`/`oxiarc-tiff`, never a new archive format) and print their dimensions/colour type/bit depth/compression, plus a chunk/segment/IFD summary for `info`; every other subcommand refuses an image with a clear "not an archive" error
+- `detect`/`info` also recognise PNG, JPEG and TIFF images by magic (a CLI-layer fallback over `oxiarc-png`/`oxiarc-jpeg`/`oxiarc-tiff`, never a new archive format) and print their dimensions/colour type/bit depth/resolution/compression, plus a chunk/segment/IFD summary for `info`; every other subcommand refuses an image with a clear "not an archive" error
 
 All features are implemented and tested. API is stable.
 
@@ -109,10 +114,14 @@ oxiarc list archive.zip
 # Verbose with sizes and compression ratios
 oxiarc list -v archive.zip
 
-# Limit memory usage during listing
-oxiarc list --memory-limit 100M archive.zip
-oxiarc list --memory-limit 1G archive.zip
+# JSON, in the order of the archive instead of by name
+oxiarc list --json --sort none book.epub
 ```
+
+Each JSON entry has `name`, `index` (position in the archive), `type`
+(`file`, `directory`, `symlink`, `hardlink`, `other`), `size`,
+`compressed_size`, `method`, `modified`, `crc32`, `mode`, `link_target` and
+`encrypted`, among others.
 
 **Output (verbose):**
 ```
@@ -141,16 +150,111 @@ oxiarc extract archive.zip -o output_dir/
 # Dry-run mode (preview without writing)
 oxiarc extract archive.zip --dry-run
 
-# Limit memory usage during extraction
-oxiarc extract --memory-limit 512M archive.zip -o output_dir/
-oxiarc extract --memory-limit 2G large.iso -o output_dir/
+# Extract specific files, directories or patterns
+oxiarc extract archive.zip file1.txt docs '*.xml'
 
-# Extract specific files
-oxiarc extract archive.zip file1.txt file2.txt
+# Restore permissions and modification times
+oxiarc extract -p archive.zip
+
+# A compressed TAR is unpacked completely; --outer-only stops at the .tar
+oxiarc extract backup.tar.gz
+oxiarc extract --outer-only backup.tar.gz
+
+# Something from a stranger
+oxiarc extract --strict-limits upload.zip -o output_dir/
 
 # Show a progress bar while extracting (opt-in, off by default)
 oxiarc extract archive.zip --progress
 ```
+
+Links that lead outside the output directory are not created unless
+`--allow-external-links` is given, and nothing is ever written *through* a
+symbolic link, including one that was there before. An entry that is refused
+is reported, the rest is extracted, and the exit code is 1.
+
+### cat
+
+Write the content of entries to stdout, and nothing else:
+
+```bash
+oxiarc cat book.epub META-INF/container.xml
+oxiarc cat invoices.zip 'inv-*.xml'
+curl -s https://example.com/data.json.zst | oxiarc cat - | jq .
+```
+
+### put
+
+Store stdin or a file under a given name. An entry of that name is replaced
+where it is; otherwise the new one goes to the end. The archive is created if
+it does not exist:
+
+```bash
+generate-report | oxiarc put archive.zip reports/today.txt
+oxiarc put archive.zip reports/logo.png ./logo.png
+```
+
+All other entries are copied without recompressing them. The new archive
+takes the place of the old one only when it is complete, so an interruption
+cannot damage it.
+
+### exec
+
+Run a command on the content of each file. It gets the content on stdin;
+`{}` in its arguments stands for the entry name, and `OXIARC_ARCHIVE` and
+`OXIARC_ENTRY` are set in its environment. No shell is involved.
+
+```bash
+# Check every XML file; the exit code is the highest of all
+oxiarc exec invoices.zip -I '*.xml' -- xmllint --noout -
+
+# Four at a time; output stays in archive order, with the name on every line
+oxiarc exec logs.tar.gz -j 4 --prefix -- grep -c ERROR
+
+# Replace contents by what the command prints
+oxiarc exec -i book.epub -I '*.opf' -- sed 's/draft/final/'
+oxiarc exec -o new.epub book.epub -I '*.opf' -- sed 's/draft/final/'
+```
+
+With `-i` and `-o`, nothing is written if any command fails. Directories and
+links are never passed to the command. If no file matches, that is an error
+(exit code 1), so that a misspelt pattern does not look like success. `--json`
+reports exit code and output for each entry.
+
+### create (c)
+
+```bash
+oxiarc create archive.zip file1.txt dir/
+oxiarc create backup.tar.zst dir/ --exclude .DS_Store --exclude '*.log'
+oxiarc create book.epub book/                # contents of book/, mimetype first
+git ls-files -z | oxiarc create source.zip --files-from - -0 --prefix source-1.0
+oxiarc create release.zip -C build/out bin share
+oxiarc create - -f tar.gz dir/ | ssh host 'cat > dir.tar.gz'
+```
+
+`--reproducible` makes the result depend on names and contents only: entries
+are sorted, all times are `SOURCE_DATE_EPOCH` or 1980-01-01, permissions are
+0644 or 0755, and no owner is recorded.
+
+### add
+
+Add files to an existing ZIP, TAR, LZH or compressed TAR:
+
+```bash
+oxiarc add archive.zip newfile.txt
+```
+
+In ZIP and LZH, a file replaces the entry of the same name. In TAR it is
+appended, and the last entry of a name counts. Archives with encrypted entries
+are refused by `add`, `put` and `exec -i`/`-o`.
+
+### test (t)
+
+```bash
+oxiarc test archive.zip
+oxiarc test --json archive.zip
+```
+
+A damaged archive gives exit code 3.
 
 ### info (i)
 
@@ -253,6 +357,10 @@ oxiarc convert archive.lzh output.zip
 oxiarc convert archive.7z output.zip -l best
 ```
 
+Permissions, modification times and links are kept as far as the output format
+has them. `convert --reproducible` brings an archive made by another tool into
+the form that `create --reproducible` writes.
+
 `convert` refuses to overwrite an existing output file — remove it first if
 you want to re-run a conversion.
 
@@ -285,7 +393,37 @@ Pre-generated pages ship under [`man/`](man/) in this crate.
 | ISO 9660 | Yes | Yes | Yes | Yes | No |
 | PNG / JPEG / TIFF | No | No | Yes | Yes | No |
 
-`add` (append to an existing archive) is supported for ZIP, TAR, and LZH only.
+Compressed TARs (`.tar.gz`/`.tgz`, `.tar.xz`, `.tar.bz2`, `.tar.zst`,
+`.tar.lz4`, `.tar.br`, `.tar.sz`) are supported by every command.
+
+`add`, `put` and `exec -i`/`-o` change ZIP, TAR, compressed TAR and LZH.
+
+These extensions are written as ZIP: `.zip`, `.epub`, `.docx`, `.xlsx`,
+`.pptx`, `.odt`, `.ods`, `.odp`, `.jar`, `.kmz`, `.cbz`, `.asice`, `.whl`.
+Brotli has no signature; without a `.br` extension it needs `--format br`.
+
+## Patterns
+
+Entry names, `-I`/`--include` and `-X`/`--exclude` work the same way in every
+command. An argument is first compared with the names as they are, so
+`[Content_Types].xml` means just that. Only if there is no such entry is it
+read as a glob, in which `*` and `?` also match `/`: `*.txt` finds
+`a/b/c.txt`. In a list of entries to extract or show, a directory stands for
+everything in it.
+
+## Limits
+
+| `--limit` | What it limits | `--strict-limits` |
+|-----------|----------------|-------------------|
+| `entries=N` | Number of entries | 10000 |
+| `entry-bytes=SIZE` | Unpacked size of one entry | 256 MiB |
+| `total-bytes=SIZE` | Unpacked size of everything | 1 GiB |
+| `ratio=N` | Unpacked size divided by packed size (from 1 MiB on) | 200 |
+| `depth=N` | Archives within archives, counted through `exec` | 3 |
+
+`--limit` can be repeated, takes sizes like `100M`, and takes `none` to lift
+one limit of the strict set. Sizes are counted while unpacking, whatever the
+archive claims. `--memory-limit SIZE` is the older name of `entry-bytes`.
 
 PNG/JPEG/TIFF are recognised by `detect`/`info` only — an image is neither
 an archive nor a bare compression stream, so `list`/`extract`/`test`/
@@ -322,8 +460,8 @@ oxiarc info disc.iso
 # Detect ISO 9660 image
 oxiarc detect disc.iso
 
-# Extract with memory limit
-oxiarc extract --memory-limit 1G large_archive.zip -o ./output/
+# Extract with a limit
+oxiarc extract --limit total-bytes=1G large_archive.zip -o ./output/
 ```
 
 ## Exit Codes
@@ -331,25 +469,25 @@ oxiarc extract --memory-limit 1G large_archive.zip -o ./output/
 | Code | Meaning |
 |------|---------|
 | 0 | Success |
-| 1 | Error (invalid archive, I/O error, etc.) |
-| 2 | `test` found bad/corrupted entries; a wrong or missing decryption password (`extract`); or `add` targeting a non-appendable archive format |
+| 1 | The input could not be processed (unknown format, damaged data, a limit exceeded), some entries were refused, or nothing matched |
+| 2 | Wrong usage, an archive format the command does not support, or a wrong or missing password |
+| 3 | `test`: the archive did not pass |
+| 4 | Input/output error: a missing file, no permission, a full disk |
 
-An unrecognized or corrupt archive format is treated as an error by every
-command that has to open the archive to do its job: `extract`, `test`, and
-`list` (including `list --json`, which prints nothing on stdout in that case)
-all exit `1` with a message on stderr. `detect` is exempt by design — its job
-is precisely to report unrecognized formats, so it always exits `0` and
-prints `Format: Unknown` instead.
+`exec` passes on the highest exit code of the commands it ran: 128+N for one
+killed by signal N, 127 for one that was not found, 126 for one that could not
+be started.
 
-Exit code `2` is used more specifically: `oxiarc test` exits `2` when one or
-more entries fail their integrity check; `oxiarc extract` exits `2` if a
-password prompt fails (no TTY available) or if decryption fails (wrong
-password); `oxiarc add` exits `2` when the target archive's format does not
-support in-place appending (only ZIP, TAR, and LZH are appendable).
+When the reader of a pipe closes it early (`oxiarc list a.zip | head -1`),
+`oxiarc` ends quietly with code 0.
 
-If interrupted with Ctrl-C mid-operation, `oxiarc` does not currently perform
-any special cleanup of partially-written output files — a partially
-extracted/created file may be left on disk.
+`detect` exits 0 even for unknown data and prints `Format: Unknown`; reporting
+that is its job. All other commands exit 1 for an unrecognised format, with
+the message on stderr and nothing on stdout.
+
+Archives are written to a temporary file next to the target, which is renamed
+when it is complete. Interrupting `oxiarc` with Ctrl-C therefore never leaves
+a half-written archive, though it can leave a file ending in `.tmp`.
 
 ## Error Messages
 
@@ -364,14 +502,18 @@ Error: unsupported or unrecognized archive format for mystery.bin: Unknown
 ## Usage with Pipes
 
 ```bash
-# Extract a single-file format to stdout
+# A single-file format from stdin goes to stdout
+cat data.xz | oxiarc extract - > data.txt
 oxiarc extract file.gz -o - | less
 
-# list/test/info/detect all accept "-" to read the archive from stdin
+# Every reading command accepts "-"
 cat archive.zip | oxiarc list -
 cat archive.zip | oxiarc test -
 cat archive.zip | oxiarc info -
 cat archive.zip | oxiarc detect -
+
+# Take an entry out, transform it, put the result back
+oxiarc cat docs.zip page.html | tidy -q | oxiarc put docs.zip page.html
 ```
 
 ## Build Options
@@ -392,6 +534,7 @@ cargo build --release -p oxiarc-cli --all-features
 - `clap` - Command-line argument parsing
 - `oxiarc-archive` - Archive format handling
 - `oxiarc-core` - Core types and traits
+- `jiff` - Time zones (ZIP and LZH store local time)
 
 ## License
 

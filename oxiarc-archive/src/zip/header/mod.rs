@@ -1,15 +1,21 @@
 //! ZIP header structures and archive read/write implementation.
 
+mod directory;
+mod metadata;
 mod reader;
 mod types;
 mod writer;
+mod writer_ext;
 
+pub(crate) use directory::has_trailing_directory;
+pub use metadata::{DosDateTime, ZipEntryRecord};
 pub use reader::ZipReader;
 pub use types::{
     CompressionMethod, LocalFileHeader, ZipCompressionLevel, get_entry_aes_encryption_info,
     is_entry_encrypted, is_entry_traditional_encrypted,
 };
 pub use writer::ZipWriter;
+pub use writer_ext::ZipEntryOptions;
 
 #[cfg(test)]
 mod tests {
@@ -205,9 +211,9 @@ mod tests {
             crc32: 0,
             compressed_size: 100,
             uncompressed_size: 200,
-            filename: "test.txt".to_string(),
+            filename: b"test.txt".to_vec(),
             extra: Vec::new(),
-            comment: String::new(),
+            comment: Vec::new(),
             disk_start: 0,
             internal_attr: 0,
             external_attr: 0,
@@ -249,9 +255,9 @@ mod tests {
             crc32: 0,
             compressed_size: 0x1_0000_0000, // 4GB+
             uncompressed_size: 0x2_0000_0000,
-            filename: "test.txt".to_string(),
+            filename: b"test.txt".to_vec(),
             extra: Vec::new(),
-            comment: String::new(),
+            comment: Vec::new(),
             disk_start: 0,
             internal_attr: 0,
             external_attr: 0,

@@ -145,7 +145,7 @@ OxiArc is a comprehensive archive/compression library and CLI tool written in pu
 | `oxiarc-jpeg` | JPEG (ITU-T T.81) decoder/encoder: baseline/progressive/lossless/arithmetic, scaled decode, compat facades | ~28,077 | 591 |
 | `oxiarc-tiff` | TIFF 6.0 + BigTIFF decoder/encoder: LZW/Deflate/ZSTD/LZMA/JPEG/PackBits/CCITT, `rayon`, `tiff`-0.11-shaped compat | ~26,601 | 535 |
 | `oxiarc-image` | Thin `image`-0.25-crate-shaped facade over PNG/JPEG/TIFF (`DynamicImage`, `ImageReader`, no image processing) | ~4,301 | 145 |
-| `oxiarc-cli` | CLI tool with progress bars, filters, JSON output, dry-run mode, enforced `--memory-limit`, PNG/JPEG/TIFF detect/info, man pages | ~7,844 | 124 |
+| `oxiarc-cli` | CLI tool with progress bars, filters, JSON output, dry-run mode, `cat`/`put`/`exec` for single entries, enforced `--limit`s, `--reproducible`, PNG/JPEG/TIFF detect/info, man pages | ~7,844 | 124 |
 | **Total** | **Pure Rust archive/compression library** | **227,104 code lines workspace-wide (716 Rust files incl. `fuzz/` and `formal/`)** | **5,159** |
 
 Lines are tokei `Code`-column Rust lines (the per-crate column is `src` + `tests` + `examples`; the Total row is measured on the workspace root, so it also covers `fuzz/` and `formal/`, which sit outside `--workspace`). The Tests column is nextest (all-features, per-crate); the workspace additionally has 346 doctests (not attributed per crate), for **5,505 tests total**. Measured 2026-09-12.

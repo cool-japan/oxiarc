@@ -1,0 +1,116 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH oxiarc-exec 1  "oxiarc-exec 0.4.3" 
+.SH NAME
+oxiarc\-exec \- Run a command on the content of each file in an archive
+.SH SYNOPSIS
+\fBoxiarc\-exec\fR [\fB\-I\fR|\fB\-\-include\fR] [\fB\-X\fR|\fB\-\-exclude\fR] [\fB\-i\fR|\fB\-\-in\-place\fR] [\fB\-f\fR|\fB\-\-format\fR] [\fB\-o\fR|\fB\-\-output\fR] [\fB\-j\fR|\fB\-\-jobs\fR] [\fB\-\-fail\-fast\fR] [\fB\-\-prefix\fR] [\fB\-\-json\fR] [\fB\-\-password\fR] [\fB\-\-limit\fR] [\fB\-\-strict\-limits\fR] [\fB\-\-memory\-limit\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> <\fICMD\fR> 
+.SH DESCRIPTION
+Run a command on the content of each file in an archive
+.SH OPTIONS
+.TP
+\fB\-I\fR, \fB\-\-include\fR \fI<GLOB>\fR
+Include only entries matching this name or glob (*.txt, src/*). Repeatable
+.TP
+\fB\-X\fR, \fB\-\-exclude\fR \fI<GLOB>\fR
+Exclude entries matching this name or glob. Repeatable
+.TP
+\fB\-i\fR, \fB\-\-in\-place\fR
+Replace each content by the output of the command
+.TP
+\fB\-f\fR, \fB\-\-format\fR \fI<FORMAT>\fR
+Format of the input, if it cannot be recognised (br, snappy)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+zip: ZIP archive
+.IP \(bu 2
+tar: TAR archive
+.IP \(bu 2
+gzip: GZIP compressed file
+.IP \(bu 2
+lzh: LZH archive
+.IP \(bu 2
+xz: XZ compressed file
+.IP \(bu 2
+lz4: LZ4 compressed file
+.IP \(bu 2
+bz2: Bzip2 compressed file
+.IP \(bu 2
+zst: Zstandard compressed file
+.IP \(bu 2
+br: Brotli compressed file
+.IP \(bu 2
+snappy: Snappy compressed file
+.IP \(bu 2
+tar.gz: Compressed TAR archive
+.IP \(bu 2
+tar.xz: Compressed TAR archive
+.IP \(bu 2
+tar.bz2: Compressed TAR archive
+.IP \(bu 2
+tar.zst: Compressed TAR archive
+.IP \(bu 2
+tar.lz4: Compressed TAR archive
+.IP \(bu 2
+tar.br: Compressed TAR archive
+.IP \(bu 2
+tar.sz: Compressed TAR archive
+.RE
+.TP
+\fB\-o\fR, \fB\-\-output\fR \fI<OUT>\fR
+Like \-\-in\-place, but write the changed archive to OUT (use "\-" for stdout)
+.TP
+\fB\-j\fR, \fB\-\-jobs\fR \fI<N>\fR [default: 1]
+Number of commands to run at the same time (0: one per processor). Output stays in archive order
+.TP
+\fB\-\-fail\-fast\fR
+Start no further commands once one has failed
+.TP
+\fB\-\-prefix\fR
+Put the entry name in front of every line of output
+.TP
+\fB\-\-json\fR
+Report exit code and output of each command as JSON
+.TP
+\fB\-\-password\fR \fI<PASSWORD>\fR
+Password for encrypted entries (prompts interactively if omitted)
+.TP
+\fB\-\-limit\fR \fI<NAME=NUMBER>\fR
+Set a limit: entries, entry\-bytes, total\-bytes, ratio or depth (nested archives). Repeatable; "none" removes a limit set by \-\-strict\-limits. Byte limits accept a k, M or G suffix
+.TP
+\fB\-\-strict\-limits\fR
+Use a set of limits meant for files from an unknown source
+.TP
+\fB\-\-memory\-limit\fR \fI<SIZE>\fR
+Refuse entries larger than this when unpacked (e.g. 100M, 512K, 1G); same as \-\-limit entry\-bytes=SIZE
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help (see a summary with \*(Aq\-h\*(Aq)
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.TP
+<\fIARCHIVE\fR>
+Archive file to read (use "\-" for stdin)
+.TP
+<\fICMD\fR>
+Command and its arguments, after "\-\-"
+.SH EXTRA
+The command gets the content on stdin. {} in its arguments stands for the entry
+name; OXIARC_ARCHIVE and OXIARC_ENTRY are set in its environment. No shell is
+involved. Directories and links are skipped. With \-i or \-o, the output of the
+command becomes the new content, and nothing is written if any command fails.
+
+The exit code is the highest one of all commands: 128+N if killed by signal N,
+127 if the command was not found, 126 if it could not be started.
+
+Examples:
+  oxiarc exec invoices.zip \-I \*(Aq*.xml\*(Aq \-\- xmllint \-\-noout \-
+  oxiarc exec \-i book.epub \-I \*(Aq*.opf\*(Aq \-\- sed \*(Aqs/draft/final/\*(Aq
+  oxiarc exec logs.tar.gz \-j 4 \-\-prefix \-\- grep \-c ERROR
+.SH VERSION
+v0.4.3

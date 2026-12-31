@@ -1,245 +1,321 @@
-use crate::image_probe::{self, ImageKind};
+//! Info command implementation.
+
+use crate::archive_io::{Archive, Item, OpenOptions, Reader, detect, open_source, unrecognized};
+use crate::codec::Codec;
+use crate::error::{CliError, CliResult};
+use crate::image_probe::{self, ImageKind, ImageSummary};
+use crate::limits::Limits;
+use crate::output::{Out, outln};
+use crate::pack::OutputFormat;
 use crate::style::Styler;
-use crate::utils::{input_display_name, open_input, sniff_image_kind};
-use oxiarc_archive::{ArchiveFormat, CabReader, IsoReader, SevenZReader, ZipReader};
+use crate::utils::{input_display_name, sniff_image_kind};
+use oxiarc_archive::{ArchiveFormat, GzipReader};
+use oxiarc_core::EntryType;
+use serde_json::json;
 use std::io::{Read, Seek, SeekFrom};
 
 pub fn cmd_info(
-    archive: &str,
-    quiet: bool,
+    path: &str,
+    format: Option<OutputFormat>,
+    json: bool,
+    out: &mut Out,
     styler: &Styler,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut reader = open_input(archive)?;
-
-    // Determine the stream length by seeking to the end, then rewind. This
-    // works uniformly for a file-backed reader and the in-memory stdin buffer,
-    // avoiding a separate `fs::metadata` call (which cannot describe stdin).
-    let size = reader.seek(SeekFrom::End(0))?;
-    reader.seek(SeekFrom::Start(0))?;
-
-    // `detect_with_path` adds a filename-extension fallback for the magic-less
-    // formats (raw Brotli `.br`, raw Snappy `.sz`); `-` (stdin) has no
-    // extension, so it degrades to plain content detection.
-    let (format, _) = ArchiveFormat::detect_with_path(&mut reader, archive)?;
-
-    // An unrecognized input has no "archive information" to report, so fail
-    // loudly (non-zero exit) instead of printing `Format: Unknown` and exiting
-    // 0 — matching `list`/`test`. `detect` stays exempt: reporting `Unknown` is
-    // literally that command's job. PNG/JPEG/TIFF are checked first: they are
-    // real, recognisable input `oxiarc-archive` correctly reports `Unknown`
-    // for (an image is neither an archive nor a bare compression stream), so
-    // `info` reports their contents instead of treating them as an error —
-    // see `image_probe`'s module docs.
-    if format == ArchiveFormat::Unknown {
-        // Magic first, on a 16-byte prefix; the file is only pulled into
-        // memory once that prefix already says it is an image, so pointing
-        // `info` at a large non-image blob still costs one short read rather
-        // than a full buffering pass.
-        if let Some(kind) = sniff_image_kind(&mut reader) {
-            if quiet {
-                return Ok(());
-            }
-            reader.seek(SeekFrom::Start(0))?;
-            let mut data = Vec::new();
-            reader.read_to_end(&mut data)?;
-            return print_image_info(kind, &data, archive, size, styler);
+) -> CliResult<()> {
+    let mut source = open_source(path)?;
+    let size = source.seek(SeekFrom::End(0))?;
+    // Images are real, recognisable input that `ArchiveFormat` rightly
+    // calls unknown; see `image_probe`. Anything else unknown is an error
+    // here, as for `list` and `test`; saying "unknown" is `detect`'s job.
+    if format.is_none() && detect(&mut source, path)? == ArchiveFormat::Unknown {
+        let Some(kind) = sniff_image_kind(&mut source) else {
+            return Err(unrecognized(path, ArchiveFormat::Unknown, ""));
+        };
+        if out.is_quiet() && !json {
+            return Ok(());
         }
-        return Err(format!(
-            "unsupported or unrecognized archive format for {}: {}",
-            input_display_name(archive),
-            format
-        )
-        .into());
+        source.seek(SeekFrom::Start(0))?;
+        let mut data = Vec::new();
+        source.read_to_end(&mut data)?;
+        return image_info(kind, &data, path, size, json, out, styler);
     }
 
-    // --quiet suppresses the informational report but detection above still
-    // runs, so an unreadable/unrecognized input is still reported as an error.
-    if quiet {
+    let options = OpenOptions {
+        format,
+        limits: Limits::default(),
+        ..OpenOptions::default()
+    };
+    let mut archive = Archive::from_source(source, path, options, out)
+        .map_err(|e| e.context(input_display_name(path)))?;
+    let facts = Facts::gather(&mut archive)?;
+    if json {
+        return out.line(serde_json::to_string_pretty(&facts.to_json(&archive))?);
+    }
+    if out.is_quiet() {
         return Ok(());
     }
+    facts.print(&archive, out, styler)
+}
 
-    println!("{}", styler.header("Archive Information"));
-    println!("{}", styler.header("==================="));
-    println!("File: {}", styler.path(&input_display_name(archive)));
-    println!("Format: {}", format);
-    println!("Size: {}", styler.size(&format!("{} bytes", size)));
-    println!("MIME type: {}", format.mime_type());
+/// A heading with `(label, value)` lines under it.
+type Section = (&'static str, Vec<(&'static str, String)>);
 
-    reader.seek(SeekFrom::Start(0))?;
+struct Facts {
+    files: usize,
+    directories: usize,
+    links: usize,
+    total_size: u64,
+    compressed_size: Option<u64>,
+    /// Format-specific facts, for people and for programs.
+    section: Option<Section>,
+    details: serde_json::Value,
+}
 
-    match format {
-        ArchiveFormat::Zip => {
-            let zip = ZipReader::new(reader)?;
-            let entries = zip.entries();
-            let total_size: u64 = entries.iter().map(|e| e.size).sum();
-            let total_compressed: u64 = entries.iter().map(|e| e.compressed_size).sum();
+impl Facts {
+    fn gather(archive: &mut Archive) -> CliResult<Self> {
+        let items = &archive.items;
+        let count = |wanted: &dyn Fn(&Item) -> bool| items.iter().filter(|i| wanted(i)).count();
+        let sum =
+            |field: &dyn Fn(&Item) -> u64| items.iter().map(field).fold(0, u64::saturating_add);
+        let mut facts = Self {
+            files: count(&Item::is_file),
+            directories: count(&Item::is_dir),
+            links: count(&|i| {
+                matches!(i.entry.entry_type, EntryType::Symlink | EntryType::Hardlink)
+            }),
+            total_size: sum(&|i| i.entry.size),
+            compressed_size: match archive.reader {
+                Reader::Zip(_) | Reader::Lzh(_) => Some(sum(&|i| i.entry.compressed_size)),
+                _ if archive.outer.is_some() => Some(archive.size),
+                _ => None,
+            },
+            section: None,
+            details: json!({}),
+        };
+        match &mut archive.reader {
+            Reader::Stream(stream) if stream.codec == Codec::Gzip => {
+                stream.source.seek(SeekFrom::Start(0))?;
+                let gzip = GzipReader::new(&mut stream.source)?;
+                let header = gzip.header();
+                let mut lines = Vec::new();
+                if let Some(name) = &header.filename {
+                    lines.push(("Original filename", name.clone()));
+                    facts.details["original_filename"] = json!(name);
+                }
+                if header.mtime > 0 {
+                    let text = format!("{} (Unix timestamp)", header.mtime);
+                    lines.push(("Modification time", text));
+                    facts.details["mtime"] = json!(header.mtime);
+                }
+                facts.section = Some(("GZIP Header:", lines));
+            }
+            Reader::Zip(zip) => {
+                let comment = String::from_utf8_lossy(zip.comment_bytes()).into_owned();
+                if !comment.is_empty() {
+                    facts.details["comment"] = json!(comment);
+                    facts.section = Some(("ZIP Archive:", vec![("Comment", comment)]));
+                }
+                if zip.prefix_len() > 0 {
+                    facts.details["prefix_bytes"] = json!(zip.prefix_len());
+                }
+            }
+            Reader::Cab(cab) => {
+                let (major, minor) = cab.version();
+                let version = format!("{major}.{minor}");
+                facts.details = json!({
+                    "version": version,
+                    "folders": cab.num_folders(),
+                    "cabinet_size": cab.cabinet_size(),
+                });
+                facts.section = Some((
+                    "Cabinet Info:",
+                    vec![
+                        ("Version", version),
+                        ("Folders", cab.num_folders().to_string()),
+                        ("Cabinet size", format!("{} bytes", cab.cabinet_size())),
+                    ],
+                ));
+            }
+            Reader::Iso(iso) => {
+                let volume = iso.volume_id.trim().to_string();
+                facts.details = json!({
+                    "volume_id": volume,
+                    "total_lbas": iso.total_lbas,
+                    "logical_block_size": iso.logical_block_size,
+                    "joliet": iso.is_joliet(),
+                });
+                let joliet = if iso.is_joliet() { "yes" } else { "no" };
+                facts.section = Some((
+                    "ISO 9660 Image Info:",
+                    vec![
+                        ("Volume ID", volume),
+                        ("Total LBAs", iso.total_lbas.to_string()),
+                        (
+                            "Logical block size",
+                            format!("{} bytes", iso.logical_block_size),
+                        ),
+                        ("Joliet extensions", joliet.to_string()),
+                    ],
+                ));
+            }
+            _ => {}
+        }
+        Ok(facts)
+    }
 
-            println!();
-            println!("{}", styler.header("Contents:"));
-            println!(
-                "  Files: {}",
-                entries.iter().filter(|e| e.is_file()).count()
-            );
-            println!(
-                "  Directories: {}",
-                entries.iter().filter(|e| e.is_dir()).count()
-            );
-            println!(
-                "  Total size: {}",
-                styler.size(&format!("{total_size} bytes"))
-            );
-            println!(
-                "  Compressed size: {}",
-                styler.size(&format!("{total_compressed} bytes"))
-            );
-            if total_size > 0 {
-                println!(
+    fn to_json(&self, archive: &Archive) -> serde_json::Value {
+        let mut document = json!({
+            "file": archive.display,
+            "format": archive.format.to_string(),
+            "size": archive.size,
+            "mime_type": mime_type(archive),
+            "type": if archive.is_stream() { "compression" } else { "archive" },
+        });
+        if let Some(codec) = archive.outer {
+            document["compression"] = json!(codec.archive_format().to_string());
+        }
+        if !archive.is_stream() {
+            document["files"] = json!(self.files);
+            document["directories"] = json!(self.directories);
+            document["links"] = json!(self.links);
+            document["total_size"] = json!(self.total_size);
+            if let Some(size) = self.compressed_size {
+                document["compressed_size"] = json!(size);
+            }
+        }
+        if let (Some(document), Some(details)) =
+            (document.as_object_mut(), self.details.as_object())
+        {
+            document.extend(details.clone());
+        }
+        document
+    }
+
+    fn print(&self, archive: &Archive, out: &mut Out, styler: &Styler) -> CliResult<()> {
+        out.line(styler.header("Archive Information"))?;
+        out.line(styler.header("==================="))?;
+        outln!(out, "File: {}", styler.path(&archive.display));
+        outln!(out, "Format: {}", archive.format_name());
+        let size = format!("{} bytes", archive.size);
+        outln!(out, "Size: {}", styler.size(&size));
+        outln!(out, "MIME type: {}", mime_type(archive));
+        if let Some((heading, lines)) = &self.section {
+            outln!(out);
+            out.line(styler.header(heading))?;
+            for (label, value) in lines {
+                outln!(out, "  {label}: {value}");
+            }
+        }
+        if archive.is_stream() {
+            return Ok(());
+        }
+        outln!(out);
+        out.line(styler.header("Contents:"))?;
+        outln!(out, "  Files: {}", self.files);
+        outln!(out, "  Directories: {}", self.directories);
+        if self.links > 0 {
+            outln!(out, "  Links: {}", self.links);
+        }
+        let total = format!("{} bytes", self.total_size);
+        outln!(out, "  Total size: {}", styler.size(&total));
+        if let Some(compressed) = self.compressed_size {
+            let text = format!("{compressed} bytes");
+            outln!(out, "  Compressed size: {}", styler.size(&text));
+            if self.total_size > 0 {
+                outln!(
+                    out,
                     "  Compression ratio: {:.1}%",
-                    (1.0 - total_compressed as f64 / total_size as f64) * 100.0
+                    (1.0 - compressed as f64 / self.total_size as f64) * 100.0
                 );
             }
         }
-        ArchiveFormat::Gzip => {
-            let gzip = oxiarc_archive::GzipReader::new(reader)?;
-            let header = gzip.header();
-
-            println!();
-            println!("{}", styler.header("GZIP Header:"));
-            if let Some(name) = &header.filename {
-                println!("  Original filename: {}", styler.path(name));
-            }
-            if header.mtime > 0 {
-                println!("  Modification time: {} (Unix timestamp)", header.mtime);
-            }
-        }
-        ArchiveFormat::SevenZip => {
-            let sevenz = SevenZReader::new(reader)?;
-            let entries = sevenz.entries();
-            let total_size: u64 = entries.iter().map(|e| e.size).sum();
-
-            println!();
-            println!("{}", styler.header("Contents:"));
-            println!(
-                "  Files: {}",
-                entries.iter().filter(|e| e.is_file()).count()
-            );
-            println!(
-                "  Directories: {}",
-                entries.iter().filter(|e| e.is_dir()).count()
-            );
-            println!(
-                "  Total size: {}",
-                styler.size(&format!("{total_size} bytes"))
-            );
-        }
-        ArchiveFormat::Cab => {
-            let cab = CabReader::new(reader)?;
-            let (major, minor) = cab.version();
-            let entries = cab.entries();
-            let total_size: u64 = entries.iter().map(|e| e.size).sum();
-
-            println!();
-            println!("{}", styler.header("Cabinet Info:"));
-            println!("  Version: {}.{}", major, minor);
-            println!("  Folders: {}", cab.num_folders());
-            println!(
-                "  Cabinet size: {}",
-                styler.size(&format!("{} bytes", cab.cabinet_size()))
-            );
-            println!();
-            println!("{}", styler.header("Contents:"));
-            println!(
-                "  Files: {}",
-                entries.iter().filter(|e| e.is_file()).count()
-            );
-            println!(
-                "  Directories: {}",
-                entries.iter().filter(|e| e.is_dir()).count()
-            );
-            println!(
-                "  Total size: {}",
-                styler.size(&format!("{total_size} bytes"))
-            );
-        }
-        ArchiveFormat::Iso9660 => {
-            let iso = IsoReader::new(reader)?;
-            let file_count = iso.entries().iter().filter(|e| !e.is_dir).count();
-            let dir_count = iso.entries().iter().filter(|e| e.is_dir).count();
-            let total_size: u64 = iso
-                .entries()
-                .iter()
-                .filter(|e| !e.is_dir)
-                .map(|e| e.size)
-                .sum();
-
-            println!();
-            println!("{}", styler.header("ISO 9660 Image Info:"));
-            println!("  Volume ID: {}", styler.path(iso.volume_id.trim()));
-            println!("  Total LBAs: {}", iso.total_lbas);
-            println!("  Logical block size: {} bytes", iso.logical_block_size);
-            println!(
-                "  Joliet extensions: {}",
-                if iso.is_joliet() { "yes" } else { "no" }
-            );
-            println!();
-            println!("{}", styler.header("Contents:"));
-            println!("  Files: {}", file_count);
-            println!("  Directories: {}", dir_count);
-            println!(
-                "  Total file data: {}",
-                styler.size(&format!("{total_size} bytes"))
-            );
-        }
-        _ => {}
+        Ok(())
     }
-
-    Ok(())
 }
 
-/// The `info` report for a PNG/JPEG/TIFF file: dimensions, colour type/bit
-/// depth, compression, and the chunk/segment/IFD summary `detect` never
-/// shows.
-fn print_image_info(
+/// The type of the file as it is, which for a compressed TAR is that of the
+/// compression.
+fn mime_type(archive: &Archive) -> &'static str {
+    archive
+        .outer
+        .map_or(archive.format, Codec::archive_format)
+        .mime_type()
+}
+
+/// Add what is known about an image to a JSON object.
+pub fn add_image_facts(document: &mut serde_json::Value, summary: &ImageSummary) {
+    document["width"] = json!(summary.dimensions.0);
+    document["height"] = json!(summary.dimensions.1);
+    document["bit_depth"] = json!(summary.bits);
+    document["colour"] = json!(summary.colour);
+    document["compression"] = json!(summary.compression);
+    document["dpi"] = match summary.dpi {
+        Some((x, y)) => json!({"x": x, "y": y}),
+        None => serde_json::Value::Null,
+    };
+}
+
+/// Report on a PNG/JPEG/TIFF file: dimensions, colour type, resolution,
+/// compression, and the chunk/segment/tag summary `detect` does not show.
+fn image_info(
     kind: ImageKind,
     data: &[u8],
     path: &str,
     size: u64,
+    json: bool,
+    out: &mut Out,
     styler: &Styler,
-) -> Result<(), Box<dyn std::error::Error>> {
-    println!("{}", styler.header("Image Information"));
-    println!("{}", styler.header("=================="));
-    println!("File: {}", styler.path(&input_display_name(path)));
-    println!("Format: {}", kind.label());
-    println!("Size: {}", styler.size(&format!("{size} bytes")));
+) -> CliResult<()> {
+    let display = input_display_name(path);
+    let described = image_probe::describe(kind, data, true)
+        .map_err(|e| CliError::failure(format!("{display}: {e}")));
+    if json {
+        let summary = described?;
+        let mut document = json!({
+            "file": display,
+            "format": kind.label(),
+            "size": size,
+            "type": "image",
+        });
+        add_image_facts(&mut document, &summary);
+        let parts: Vec<_> = summary
+            .chunks
+            .iter()
+            .map(|part| json!({"name": part.label, "detail": part.detail}))
+            .collect();
+        document["parts"] = json!(parts);
+        return out.line(serde_json::to_string_pretty(&document)?);
+    }
 
-    let summary = image_probe::describe(kind, data, true)
-        .map_err(|e| format!("{}: {e}", input_display_name(path)))?;
-
-    println!();
-    println!(
-        "Dimensions: {}x{}",
-        summary.dimensions.0, summary.dimensions.1
-    );
-    println!("Colour type: {}", summary.colour);
-    println!("Bit depth: {}", summary.bit_depth);
-    println!("Compression: {}", summary.compression);
+    out.line(styler.header("Image Information"))?;
+    out.line(styler.header("=================="))?;
+    outln!(out, "File: {}", styler.path(&display));
+    outln!(out, "Format: {}", kind.label());
+    outln!(out, "Size: {}", styler.size(&format!("{size} bytes")));
+    let summary = described?;
+    outln!(out);
+    let (width, height) = summary.dimensions;
+    outln!(out, "Dimensions: {width}x{height}");
+    if let Some((x, y)) = summary.dpi {
+        outln!(out, "Resolution: {x} x {y} dpi");
+    }
+    outln!(out, "Colour type: {}", summary.colour);
+    outln!(out, "Bit depth: {}", summary.bit_depth);
+    outln!(out, "Compression: {}", summary.compression);
 
     if !summary.chunks.is_empty() {
-        println!();
-        let heading = match kind {
+        outln!(out);
+        out.line(styler.header(match kind {
             ImageKind::Png => "Chunks:",
             ImageKind::Jpeg => "Segments:",
             ImageKind::Tiff => "IFD tags:",
-        };
-        println!("{}", styler.header(heading));
-        for line in &summary.chunks {
-            if line.detail.is_empty() {
-                println!("  {}", line.label);
+        }))?;
+        for part in &summary.chunks {
+            if part.detail.is_empty() {
+                outln!(out, "  {}", part.label);
             } else {
-                println!("  {}: {}", line.label, line.detail);
+                outln!(out, "  {}: {}", part.label, part.detail);
             }
         }
     }
-
     Ok(())
 }

@@ -183,6 +183,11 @@ impl<R: Read + Seek> ZipArchive<R> {
     /// already exist. Paths are sanitized with [`ZipFile::enclosed_name`];
     /// entries that would escape `directory` are rejected.
     ///
+    /// Nothing is written through a symbolic link below `directory`: one in
+    /// the place of a file is replaced, one in the place of a directory is an
+    /// error. Symbolic links in the archive become files containing the
+    /// target.
+    ///
     /// # Errors
     ///
     /// Any decode or filesystem error.
@@ -192,15 +197,28 @@ impl<R: Read + Seek> ZipArchive<R> {
             let rel = file
                 .enclosed_name()
                 .ok_or(ZipError::InvalidArchive(Cow::Borrowed("Invalid file path")))?;
-            let target = directory.as_ref().join(rel);
             if file.is_dir() {
-                std::fs::create_dir_all(&target)?;
+                make_directories(directory.as_ref(), &rel)?;
                 continue;
             }
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)?;
+            let parent = make_directories(
+                directory.as_ref(),
+                rel.parent().unwrap_or_else(|| Path::new("")),
+            )?;
+            let name = rel
+                .file_name()
+                .ok_or(ZipError::InvalidArchive(Cow::Borrowed("Invalid file path")))?;
+            let target = parent.join(name);
+            // A new file, so that neither a symbolic nor a hard link leads
+            // to something else being overwritten.
+            match std::fs::symlink_metadata(&target) {
+                Ok(meta) if !meta.is_dir() => std::fs::remove_file(&target)?,
+                _ => {}
             }
-            let mut out = std::fs::File::create(&target)?;
+            let mut out = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)?;
             io::copy(&mut file, &mut out)?;
             #[cfg(unix)]
             if let Some(mode) = file.unix_mode() {
@@ -215,6 +233,34 @@ impl<R: Read + Seek> ZipArchive<R> {
     pub fn into_inner(self) -> R {
         self.inner.into_inner()
     }
+}
+
+/// Create `relative` below `base` without following symbolic links there.
+fn make_directories(base: &Path, relative: &Path) -> io::Result<PathBuf> {
+    std::fs::create_dir_all(base)?;
+    let mut path = base.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            // `enclosed_name` lets `a/../b` pass, which stays inside.
+            if component == Component::ParentDir {
+                path.pop();
+            }
+            continue;
+        };
+        path.push(part);
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("{} is in the way and not a directory", path.display()),
+                ));
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => std::fs::create_dir(&path)?,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(path)
 }
 
 fn path_to_zip_name(path: &Path) -> String {

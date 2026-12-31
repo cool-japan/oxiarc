@@ -1,16 +1,62 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH oxiarc-info 1  "oxiarc-info 0.4.2" 
+.TH oxiarc-info 1  "oxiarc-info 0.4.3" 
 .SH NAME
 oxiarc\-info \- Show information about an archive, or a PNG/JPEG/TIFF image
 .SH SYNOPSIS
-\fBoxiarc\-info\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> 
+\fBoxiarc\-info\fR [\fB\-j\fR|\fB\-\-json\fR] [\fB\-f\fR|\fB\-\-format\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> 
 .SH DESCRIPTION
 Show information about an archive, or a PNG/JPEG/TIFF image
 .SH OPTIONS
 .TP
+\fB\-j\fR, \fB\-\-json\fR
+Output as JSON (machine\-readable)
+.TP
+\fB\-f\fR, \fB\-\-format\fR \fI<FORMAT>\fR
+Format of the input, if it cannot be recognised (br, snappy)
+.br
+
+.br
+\fIPossible values:\fR
+.RS 14
+.IP \(bu 2
+zip: ZIP archive
+.IP \(bu 2
+tar: TAR archive
+.IP \(bu 2
+gzip: GZIP compressed file
+.IP \(bu 2
+lzh: LZH archive
+.IP \(bu 2
+xz: XZ compressed file
+.IP \(bu 2
+lz4: LZ4 compressed file
+.IP \(bu 2
+bz2: Bzip2 compressed file
+.IP \(bu 2
+zst: Zstandard compressed file
+.IP \(bu 2
+br: Brotli compressed file
+.IP \(bu 2
+snappy: Snappy compressed file
+.IP \(bu 2
+tar.gz: Compressed TAR archive
+.IP \(bu 2
+tar.xz: Compressed TAR archive
+.IP \(bu 2
+tar.bz2: Compressed TAR archive
+.IP \(bu 2
+tar.zst: Compressed TAR archive
+.IP \(bu 2
+tar.lz4: Compressed TAR archive
+.IP \(bu 2
+tar.br: Compressed TAR archive
+.IP \(bu 2
+tar.sz: Compressed TAR archive
+.RE
+.TP
 \fB\-h\fR, \fB\-\-help\fR
-Print help
+Print help (see a summary with \*(Aq\-h\*(Aq)
 .TP
 \fB\-V\fR, \fB\-\-version\fR
 Print version
@@ -18,4 +64,4 @@ Print version
 <\fIARCHIVE\fR>
 Archive or image file to inspect (use "\-" for stdin)
 .SH VERSION
-v0.4.2
+v0.4.3

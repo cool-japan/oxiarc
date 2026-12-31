@@ -7,6 +7,86 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.4.3] - Unreleased
 
+### Security
+
+- `oxiarc extract` could write outside the output directory. A crafted TAR
+  archive containing a symbolic link followed by an entry whose path goes
+  through that link, or an entry with the same name as the link, caused files
+  outside the output directory to be created or overwritten. Extraction no
+  longer writes through symbolic links, and links that point outside the output
+  directory are not created unless `--allow-external-links` is given. Affected:
+  oxiarc-cli 0.3.6 through 0.4.2. The library crates do not write to disk and
+  are not affected. Fixed in 0.4.3.
+- `oxiarc-tar-compat` and `oxiarc-zip-compat`, which do write to disk but have
+  not been published yet, had the same weakness. `Entry::unpack_in` and
+  `Archive::unpack` no longer write through symbolic links that lead out of the
+  destination, and look up hard link targets there instead of in the current
+  directory. `ZipArchive::extract` no longer writes through symbolic links.
+
+### Added
+
+- `oxiarc cat`: the content of entries on stdout.
+- `oxiarc put`: store stdin or a file under a given name, replacing an entry in
+  place or appending; creates the archive if necessary.
+- `oxiarc exec`: run a command on the content of each file, with `-j`,
+  `--fail-fast`, `--prefix` and `--json`; `-i` and `-o` make its output the new
+  content.
+- Compressed TARs are one archive in `list`, `extract`, `test`, `info`,
+  `convert`, `create` and `add`; `extract --outer-only` gives the `.tar`.
+- `--limit KEY=VALUE` (`entries`, `entry-bytes`, `total-bytes`, `ratio`,
+  `depth`) and `--strict-limits` for every command that reads contents.
+  `--memory-limit` stays as another name for `entry-bytes`.
+- `create`: `--exclude`, `--files-from` with `-0`, `-C`, `--prefix`,
+  `--reproducible`; ZIP and TAR to stdout; the extensions `.epub`, `.docx`,
+  `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.jar`, `.kmz`, `.cbz`, `.asice`
+  and `.whl`. EPUB, OpenDocument and ASiC-E get `mimetype` first and stored.
+- `convert`: `--reproducible`, `--password`, limits, output to stdout.
+- `--json` for `info`, `detect` and `test`; `list --json` also gives the index,
+  type, CRC-32, permissions, link target and encryption of each entry;
+  `list --sort none` keeps the order of the archive.
+- `info` reports the resolution of PNG, JPEG and TIFF images.
+- `--password` for `test`; `--format` for all reading commands.
+- `oxiarc-archive`: `ZipReader::{record, local_extra, base_offset, prefix_len,
+  comment_bytes, extract_limited, extract_encrypted_limited, needs_password,
+  get_mut}`; `ZipWriter::{add_file_with, add_directory_with, add_symlink_with,
+  copy_entry, replace_entry, set_comment, set_start_offset}` with
+  `ZipEntryOptions` and `DosDateTime`; `TarReader::{header, copy_raw,
+  copy_raw_globals}`, `TarWriter::add_raw_blocks`; `LzhWriter::set_entry_time`.
+- `oxiarc-lzma`: `XzReader::decompress_prefix`.
+
+### Changed
+
+- `extract` does not create links that point outside the output directory
+  unless `--allow-external-links` is given, and does not write through links.
+- `extract x.tar.gz` unpacks the contents instead of writing `x.tar`; the old
+  behaviour is `--outer-only`.
+- `add` replaces an entry of the same name in ZIP and LZH instead of adding a
+  second one.
+- `extract -` writes a single-file format to stdout when there is no `-o`, as
+  the README had it.
+- `extract -p` restores permissions from ZIP too. Modification times in ZIP are
+  taken from the `UT` field if there is one, and otherwise read as local time.
+- Exit codes: 3 when `test` finds an archive damaged (was 2), 4 for
+  input/output errors such as a missing file (was 1).
+- Progress and informational text goes to stderr; stdout has results only.
+- A ZIP whose end record contradicts the rest of the file is an error.
+
+### Fixed
+
+- Closing a pipe early (`oxiarc list big.zip | head -1`) no longer causes a
+  panic.
+- Hard links in TAR are extracted and converted with their content instead of
+  being left out.
+- `convert` keeps permissions, modification times and symbolic links.
+- `add` keeps the attributes of the entries that were there, and no longer
+  leaves files from Windows ZIPs without any permissions.
+- ZIPs behind other data (concatenated ZIPs, self-extractors, `.pyz`) are read
+  from the end record, as other tools do, and keep that data when changed.
+- `add`, `put`, `create`, `convert` and `exec` write to a temporary file and
+  rename it, so a failure leaves neither a damaged archive nor a partial one.
+- Tests: XZ filters that the installed `xz` does not know are skipped; the
+  ZSTD oracle for TIFF uses Pillow where `tifffile` lacks `imagecodecs`.
+
 ## [0.4.2] - 2026-09-12
 
 **The P2/P3 program: HTTP `Content-Encoding` decoding and three new image

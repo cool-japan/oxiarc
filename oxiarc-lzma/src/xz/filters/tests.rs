@@ -427,15 +427,19 @@ fn filters_match_the_xz_cli_byte_for_byte() {
         ("--riscv", bcj(FILTER_BCJ_RISCV)),
     ];
 
-    let mut checked = 0usize;
+    let mut checked = Vec::with_capacity(cases.len());
     for (flag, filter) in cases {
+        if !xz_supports(flag) {
+            continue;
+        }
         compare_with_xz(&dir, flag, filter, &payload);
-        checked += 1;
+        checked.push(flag);
     }
 
     eprintln!(
-        "[xz-oracle] {checked} filters match the `xz` CLI byte for byte in both \
-         directions (ARM64 and RISC-V included)"
+        "[xz-oracle] {} filters match the `xz` CLI byte for byte in both directions: {}",
+        checked.len(),
+        checked.join(" ")
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -469,6 +473,11 @@ fn bcj_filters_match_the_xz_cli_at_nonzero_start_offsets() {
 
     let mut checked = 0usize;
     for (name, id) in flags {
+        // Probe the bare flag: an `xz` that has the filter but rejects the
+        // start offset must still fail below.
+        if !xz_supports(&format!("--{name}")) {
+            continue;
+        }
         let alignment = bcj_alignment(id);
         for candidate in [16u32, 4096, 0x8000_0000, u32::MAX - 64, u32::MAX] {
             let start_offset = candidate - (candidate % alignment);
@@ -493,6 +502,9 @@ fn bcj_filters_match_the_xz_cli_at_nonzero_start_offsets() {
 #[cfg(feature = "xz-oracle")]
 #[test]
 fn riscv_matches_the_xz_cli_on_many_payloads() {
+    if !xz_supports("--riscv") {
+        return;
+    }
     let Some(dir) = oracle_dir("cli_riscv") else {
         return;
     };
@@ -660,6 +672,28 @@ fn run_xz(args: &[&str], path: &std::path::Path, flag: &str) -> Vec<u8> {
         String::from_utf8_lossy(&output.stderr)
     );
     output.stdout
+}
+
+/// Whether the installed `xz` knows the bare BCJ flag `flag`.
+///
+/// Only the two filters newer than XZ Utils 5.2 may be missing: `--arm64`
+/// (5.4) and `--riscv` (5.6). Every other flag answers `true` without a
+/// probe, so a failure there still reaches the caller's assertion.
+#[cfg(feature = "xz-oracle")]
+fn xz_supports(flag: &str) -> bool {
+    if !matches!(flag, "--arm64" | "--riscv") {
+        return true;
+    }
+    let supported = std::process::Command::new("xz")
+        .args(["--format=raw", "-c", flag, "--lzma2=preset=1"])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map(|out| out.status.success())
+        .unwrap_or(false);
+    if !supported {
+        eprintln!("[xz-oracle] this `xz` has no {flag} filter; skipping that filter");
+    }
+    supported
 }
 
 /// A private temp directory, or `None` when `xz` is not installed (the

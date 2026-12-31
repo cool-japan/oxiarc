@@ -620,12 +620,12 @@ pub struct CentralDirEntry {
     pub compressed_size: u64,
     /// Uncompressed size (64-bit for Zip64).
     pub uncompressed_size: u64,
-    /// File name.
-    pub filename: String,
+    /// File name, as stored.
+    pub filename: Vec<u8>,
     /// Extra field (not including Zip64 extra).
     pub extra: Vec<u8>,
-    /// File comment.
-    pub comment: String,
+    /// File comment, as stored.
+    pub comment: Vec<u8>,
     /// Disk number start.
     pub disk_start: u16,
     /// Internal file attributes.
@@ -683,8 +683,8 @@ impl CentralDirEntry {
 
     /// Write the central directory entry.
     pub fn write<W: Write>(&self, writer: &mut W) -> Result<()> {
-        let filename_bytes = self.filename.as_bytes();
-        let comment_bytes = self.comment.as_bytes();
+        let filename_bytes = self.filename.as_slice();
+        let comment_bytes = self.comment.as_slice();
 
         // Build Zip64 extra field if needed
         let zip64_extra = self.build_zip64_extra();

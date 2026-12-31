@@ -174,7 +174,9 @@ impl ArchiveFormat {
     /// Detect format from a reader.
     ///
     /// Reads magic bytes from the current position. For ISO 9660, seeks to
-    /// byte 32768 (LBA 16) to check the CD001 identifier.
+    /// byte 32768 (LBA 16) to check the CD001 identifier. If the start of the
+    /// file decides nothing, the end is checked for a ZIP directory, so a
+    /// self-extracting archive is recognised as ZIP.
     /// The reader is left at an unspecified position after this call; callers
     /// should seek back to 0 before further use.
     pub fn detect<R: Read + Seek>(reader: &mut R) -> Result<(Self, Vec<u8>)> {
@@ -197,6 +199,12 @@ impl ArchiveFormat {
                     return Ok((Self::Iso9660, magic));
                 }
             }
+        }
+
+        // A ZIP with something in front of it (a self-extractor stub) has no
+        // magic at the start, but still ends in its directory.
+        if crate::zip::has_trailing_directory(reader) {
+            return Ok((Self::Zip, magic));
         }
 
         Ok((Self::Unknown, magic))

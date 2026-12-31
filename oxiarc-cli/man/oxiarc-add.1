@@ -1,12 +1,14 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH oxiarc-add 1  "oxiarc-add 0.4.2" 
+.TH oxiarc-add 1  "oxiarc-add 0.4.3" 
 .SH NAME
-oxiarc\-add \- Add files to an existing archive (ZIP, TAR, LZH)
+oxiarc\-add \- Add files to an existing archive (ZIP, TAR, LZH, compressed TAR)
 .SH SYNOPSIS
 \fBoxiarc\-add\fR [\fB\-l\fR|\fB\-\-compression\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-n\fR|\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> [\fIFILES\fR] 
 .SH DESCRIPTION
-Add files to an existing archive (ZIP, TAR, LZH)
+Add files to an existing archive (ZIP, TAR, LZH, compressed TAR)
+.PP
+In ZIP and LZH, a file replaces the entry of the same name. In TAR it is appended, and the last entry of a name counts.
 .SH OPTIONS
 .TP
 \fB\-l\fR, \fB\-\-compression\fR \fI<COMPRESSION>\fR [default: normal]
@@ -39,9 +41,9 @@ Print help (see a summary with \*(Aq\-h\*(Aq)
 Print version
 .TP
 <\fIARCHIVE\fR>
-Existing archive file to append to
+Existing archive file to add to
 .TP
 [\fIFILES\fR]
 Files to add to the archive
 .SH VERSION
-v0.4.2
+v0.4.3
