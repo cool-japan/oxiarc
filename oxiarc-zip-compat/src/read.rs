@@ -1,6 +1,7 @@
 //! Types for reading ZIP archives.
 
 use std::borrow::Cow;
+use std::ffi::OsStr;
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Take};
 use std::marker::PhantomData;
 use std::path::{Component, Path, PathBuf};
@@ -208,7 +209,7 @@ impl<R: Read + Seek> ZipArchive<R> {
             let name = rel
                 .file_name()
                 .ok_or(ZipError::InvalidArchive(Cow::Borrowed("Invalid file path")))?;
-            let target = parent.join(name);
+            let target = child(&parent, name)?;
             // A new file, so that neither a symbolic nor a hard link leads
             // to something else being overwritten.
             match std::fs::symlink_metadata(&target) {
@@ -235,6 +236,22 @@ impl<R: Read + Seek> ZipArchive<R> {
     }
 }
 
+/// `name` in the directory `parent`. On Windows, joining something like `C:x`
+/// leads elsewhere, and that is an error.
+fn child(parent: &Path, name: &OsStr) -> io::Result<PathBuf> {
+    let path = parent.join(name);
+    if path.parent() == Some(parent) && path.file_name() == Some(name) {
+        return Ok(path);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!(
+            "{} cannot be used as a file name",
+            Path::new(name).display()
+        ),
+    ))
+}
+
 /// Create `relative` below `base` without following symbolic links there.
 fn make_directories(base: &Path, relative: &Path) -> io::Result<PathBuf> {
     std::fs::create_dir_all(base)?;
@@ -247,7 +264,7 @@ fn make_directories(base: &Path, relative: &Path) -> io::Result<PathBuf> {
             }
             continue;
         };
-        path.push(part);
+        path = child(&path, part)?;
         match std::fs::symlink_metadata(&path) {
             Ok(meta) if meta.is_dir() => {}
             Ok(_) => {
@@ -486,5 +503,20 @@ impl<'a> ZipReadOptions<'a> {
     pub fn password(mut self, password: Option<&'a [u8]>) -> Self {
         self._password = password;
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn child_is_one_step_down_or_an_error() -> io::Result<()> {
+        let parent = Path::new("out");
+        assert_eq!(child(parent, OsStr::new("a"))?, parent.join("a"));
+        assert!(child(parent, OsStr::new("..")).is_err());
+        // On Windows this is a path on a drive and no name.
+        assert_eq!(child(parent, OsStr::new("C:a")).is_ok(), !cfg!(windows));
+        Ok(())
     }
 }

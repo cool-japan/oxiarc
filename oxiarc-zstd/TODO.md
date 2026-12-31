@@ -1,4 +1,4 @@
-# oxiarc-zstd - Development Status (v0.4.2, 2026-09-07)
+# oxiarc-zstd - Development Status (v0.4.3, 2026-12-31)
 
 ## Completed Features (COMPLETE)
 

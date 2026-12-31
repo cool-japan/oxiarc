@@ -268,17 +268,54 @@ fn is_absolute_archive_path(name: &str) -> bool {
 /// same name addresses the alternate data stream `b.txt` of a file `a`, which
 /// is exactly the write an extractor must not be tricked into.
 fn strip_root_prefix(name: &str) -> &str {
-    let bytes = name.as_bytes();
+    // `C:`, optionally followed by a root separator (`C:\windows`) or not
+    // (`C:windows`, relative to the drive's cwd).
+    strip_drive_prefix(name).trim_start_matches(['/', '\\'])
+}
 
-    // Drive-letter prefix: `C:`, optionally followed by a root separator
-    // (`C:\windows`) or not (`C:windows`, relative to the drive's cwd).
-    let after_drive = if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-        &name[2..]
-    } else {
-        name
-    };
+/// Strip leading drive designators (`X:`) from `name`.
+///
+/// All of them go: the `C:x` that `C:C:x` would leave behind is again a path
+/// on a drive.
+fn strip_drive_prefix(mut name: &str) -> &str {
+    while let [letter, b':', ..] = name.as_bytes() {
+        if !letter.is_ascii_alphabetic() {
+            break;
+        }
+        name = &name[2..];
+    }
+    name
+}
 
-    after_drive.trim_start_matches(['/', '\\'])
+/// [`Entry::sanitized_name`] on Windows or on another system.
+fn sanitize_name_for(name: &str, windows: bool) -> String {
+    let mut result = String::new();
+
+    for component in archive_path_components(name) {
+        // Behind a root or "." there may be a drive again (`/C:/x`). If it
+        // became the first component, joining the result to a directory would
+        // replace the directory on Windows.
+        let component = if result.is_empty() {
+            strip_drive_prefix(component)
+        } else {
+            component
+        };
+        if component.is_empty() || component == "." || component == ".." {
+            continue;
+        }
+        if !result.is_empty() {
+            result.push('/');
+        }
+        // Remove null bytes, and on Windows the colons, behind which the
+        // name of an alternate data stream would start.
+        result.extend(component.chars().map(|c| match c {
+            '\0' => '_',
+            ':' if windows => '_',
+            c => c,
+        }));
+    }
+
+    result
 }
 
 impl Entry {
@@ -422,24 +459,13 @@ impl Entry {
     /// Get a sanitized path that's safe for extraction.
     ///
     /// This removes dangerous components like ".." and converts absolute
-    /// paths to relative ones.
+    /// paths to relative ones. The result never starts with a drive (`C:`),
+    /// and on Windows, where a colon separates a file name from the name of a
+    /// hidden stream, `_` takes the place of any other colon.
+    ///
+    /// The result is empty if nothing of the name can be used.
     pub fn sanitized_name(&self) -> String {
-        let mut result = String::new();
-
-        // Any root / drive prefix has already been dropped by
-        // `archive_path_components`, so only "." and ".." are filtered here.
-        for component in archive_path_components(&self.name) {
-            if component == "." || component == ".." {
-                continue;
-            }
-            if !result.is_empty() {
-                result.push('/');
-            }
-            // Remove null bytes
-            result.push_str(&component.replace('\0', "_"));
-        }
-
-        result
+        sanitize_name_for(&self.name, cfg!(windows))
     }
 }
 
@@ -770,6 +796,44 @@ mod tests {
         // empty components.
         let entry = Entry::file("a//b\\\\c/", 100);
         assert_eq!(entry.sanitized_name(), "a/b/c");
+    }
+
+    /// A drive behind a root, a "." or another drive must not end up in front
+    /// of the result, which on Windows would then be a path of its own.
+    #[test]
+    fn test_sanitized_name_never_starts_with_a_drive() {
+        for name in [
+            "/C:/windows/evil.dll",
+            "./C:/windows/evil.dll",
+            "..\\C:\\windows\\evil.dll",
+            "C:C:windows/evil.dll",
+            "\\\\.\\C:\\d:/windows/evil.dll",
+        ] {
+            for windows in [false, true] {
+                assert_eq!(
+                    sanitize_name_for(name, windows),
+                    "windows/evil.dll",
+                    "{name:?}"
+                );
+            }
+        }
+        assert_eq!(sanitize_name_for("/C:/..", true), "");
+    }
+
+    #[test]
+    fn test_sanitized_name_keeps_other_colons_except_on_windows() {
+        for (name, elsewhere, windows) in [
+            (
+                "man3/B::Deparse.3pm",
+                "man3/B::Deparse.3pm",
+                "man3/B__Deparse.3pm",
+            ),
+            ("a/C:evil", "a/C:evil", "a/C_evil"),
+            ("notes.txt:hidden", "notes.txt:hidden", "notes.txt_hidden"),
+        ] {
+            assert_eq!(sanitize_name_for(name, false), elsewhere);
+            assert_eq!(sanitize_name_for(name, true), windows);
+        }
     }
 
     #[test]

@@ -19,9 +19,9 @@
 //! Every module path of flate2 is present: [`Compress`] / [`Decompress`]
 //! (with `*_vec` and `*_uninit` variants, flush modes and exact
 //! `total_in` / `total_out` accounting), [`Crc`], [`CrcReader`],
-//! [`CrcWriter`], [`GzBuilder`], [`GzHeader`] and the [`read`], [`write`]
-//! and [`bufread`] encoder/decoder families for gzip (single and
-//! multi-member), zlib and raw DEFLATE.
+//! [`CrcWriter`], [`GzBuilder`], [`GzHeader`] and the [`read`],
+//! [`write`](mod@write) and [`bufread`] encoder/decoder families for gzip
+//! (single and multi-member), zlib and raw DEFLATE.
 //!
 //! ```
 //! use std::io::{Read, Write};

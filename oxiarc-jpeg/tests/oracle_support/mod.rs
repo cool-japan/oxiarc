@@ -29,6 +29,22 @@ pub fn tool_available(name: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// `true` when `cjpeg` has the switch: `-precision` and `-lossless` came with
+/// libjpeg-turbo 3.0, and many Linux distributions have an older one.
+#[allow(dead_code)] // not every suite needs it
+pub fn cjpeg_has(switch: &str) -> bool {
+    Command::new("cjpeg")
+        .arg("-help")
+        .output()
+        .is_ok_and(|out| {
+            [out.stdout, out.stderr].iter().any(|text| {
+                String::from_utf8_lossy(text)
+                    .split_whitespace()
+                    .any(|word| word == switch)
+            })
+        })
+}
+
 /// The `cjpeg -version` banner, quoted in failure messages so a byte-parity
 /// regression after a toolchain upgrade is diagnosable in one look.
 pub fn libjpeg_version() -> String {

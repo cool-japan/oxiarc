@@ -7,7 +7,7 @@ use crate::pack::CompressionLevel;
 use oxiarc_archive::gzip::{GzipHeader, GzipWriter};
 use oxiarc_archive::{
     ArchiveFormat, BrotliWriter, Bzip2Writer, Lz4Writer, SnappyWriter, TarHeader, XzReader,
-    XzWriter, ZstdWriter,
+    XzWriter,
 };
 use oxiarc_core::error::OxiArcError;
 use oxiarc_deflate::{InflateReader, TrailingPolicy};
@@ -205,6 +205,14 @@ impl Codec {
             CompressionLevel::Normal => 6,
             CompressionLevel::Best => best,
         };
+        // Without a level, the Zstandard encoder only stores. 3 is the usual
+        // default; from 10 on, this encoder takes longer for no gain.
+        let zstd_level = match level {
+            CompressionLevel::Store => 0,
+            CompressionLevel::Fast => 1,
+            CompressionLevel::Normal => 3,
+            CompressionLevel::Best => 9,
+        };
         Ok(match self {
             Self::Gzip => {
                 let mut header = GzipHeader::new();
@@ -216,9 +224,10 @@ impl Codec {
                     .level(numeric(0, 9))
                     .compress_to_vec(data)?
             }
-            Self::Xz => XzWriter::new(oxiarc_lzma::LzmaLevel::new(numeric(0, 9))).compress(data)?,
+            // The levels above 6 are many times slower and give larger files.
+            Self::Xz => XzWriter::new(oxiarc_lzma::LzmaLevel::new(numeric(0, 6))).compress(data)?,
             Self::Bzip2 => Bzip2Writer::with_level(numeric(1, 9)).compress(data)?,
-            Self::Zstd => ZstdWriter::new().compress(data)?,
+            Self::Zstd => oxiarc_zstd::compress_with_level(data, zstd_level)?,
             Self::Lz4 => {
                 let mut output = Vec::new();
                 Lz4Writer::new(&mut output).write_compressed(data)?;

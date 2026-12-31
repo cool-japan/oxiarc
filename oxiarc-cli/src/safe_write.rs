@@ -3,7 +3,8 @@
 //!
 //! Everything `extract` creates goes through [`Extractor`]. The rules:
 //!
-//! * Names are cleaned of `..`, roots and drive letters first.
+//! * Names are cleaned of `..`, roots and drive letters first, and a path is
+//!   only ever extended by a plain name.
 //! * Below the output directory, no symbolic link is ever followed: an entry
 //!   whose path leads through one is refused. (The output directory itself
 //!   may be a link; the user named it.)
@@ -22,7 +23,7 @@ use filetime::FileTime;
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::SystemTime;
 
 /// What to do when an extracted file already exists.
@@ -68,6 +69,24 @@ pub struct Extractor {
     /// Applied last, since filling a directory changes its time and may
     /// need permissions that its entry takes away.
     directories: Vec<(PathBuf, Metadata)>,
+}
+
+/// Whether pushing `part` to a path goes one step down from there and nowhere
+/// else. Cleaned names have no other parts; this does not rely on it, because
+/// on Windows, pushing something like `C:x` replaces the whole path.
+fn is_plain_name(part: &str) -> bool {
+    let mut components = Path::new(part).components();
+    let first = components.next();
+    components.next().is_none() && matches!(first, Some(Component::Normal(name)) if name == part)
+}
+
+fn check_plain_name(part: &str) -> CliResult<()> {
+    if is_plain_name(part) {
+        return Ok(());
+    }
+    Err(CliError::failure(format!(
+        "'{part}' cannot be used as a file name on this system"
+    )))
 }
 
 fn metadata_of(path: &Path) -> CliResult<Option<fs::Metadata>> {
@@ -129,6 +148,7 @@ impl Extractor {
     fn enter<'a>(&self, parts: impl Iterator<Item = &'a str>) -> CliResult<PathBuf> {
         let mut path = self.root.clone();
         for part in parts {
+            check_plain_name(part)?;
             path.push(part);
             let real = long_path_prefix(&path);
             match metadata_of(&real)? {
@@ -158,6 +178,7 @@ impl Extractor {
         if last.is_empty() {
             return Err(CliError::failure("the entry has no usable name"));
         }
+        check_plain_name(last)?;
         let parent = self.enter(parts.into_iter())?;
         Ok(long_path_prefix(&parent.join(last)))
     }
@@ -472,6 +493,9 @@ mod tests {
             "/evil3",
             r"C:\evil4",
             "a/../../b/evil5",
+            "C:C:evil6",
+            "/C:/evil7",
+            "a/C:evil8",
         ] {
             extractor
                 .file(name, b"x", Metadata::default())
@@ -483,7 +507,24 @@ mod tests {
             .map(|e| e.file_name())
             .collect();
         assert_eq!(outside, ["out"]);
-        assert!(scratch.out().join("a/b/evil5").is_file());
+        for name in ["a/b/evil5", "evil6", "evil7"] {
+            assert!(scratch.out().join(name).is_file(), "{name}");
+        }
+        let eighth = if cfg!(windows) { "C_evil8" } else { "C:evil8" };
+        assert!(scratch.out().join("a").join(eighth).is_file());
+    }
+
+    #[test]
+    fn paths_are_extended_by_plain_names_only() {
+        for part in ["a", "a b", "...", "ü", "-"] {
+            assert!(is_plain_name(part), "{part:?}");
+        }
+        for part in ["", ".", "..", "/", "/a", "a/", "a/b", "a/.", "../a"] {
+            assert!(!is_plain_name(part), "{part:?}");
+        }
+        for part in ["C:", "C:a", r"C:\a", r"a\b", r"\a"] {
+            assert_eq!(is_plain_name(part), !cfg!(windows), "{part:?}");
+        }
     }
 
     #[cfg(unix)]

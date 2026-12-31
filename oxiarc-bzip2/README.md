@@ -7,7 +7,7 @@ Pure Rust implementation of BZip2 compression/decompression algorithm.
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 ![Status](https://img.shields.io/badge/status-Stable-brightgreen)
 
-**Version 0.4.3** (2026-08-06) — 108 tests passing.
+**Version 0.4.3** (2026-12-31) — 108 tests passing.
 
 ## Overview
 

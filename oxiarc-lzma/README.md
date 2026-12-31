@@ -7,7 +7,7 @@ Pure Rust implementation of LZMA (Lempel-Ziv-Markov chain Algorithm) compression
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 ![Status](https://img.shields.io/badge/status-Stable-brightgreen)
 
-**Version 0.4.3** (2026-09-08) — 277 tests passing (+ 12 doctests, 14 with
+**Version 0.4.3** (2026-12-31) — 292 tests passing (277 via nextest + 15 doctests,
 `--all-features`).
 
 **What's new in 0.4.2**:

@@ -21,4 +21,4 @@ oxiarc-archive = { workspace = true }
 workspace = true
 
 [dev-dependencies]
-oxiarc-flate2-compat = { workspace = true }
+oxiarc-flate2-compat = { path = "../oxiarc-flate2-compat" }

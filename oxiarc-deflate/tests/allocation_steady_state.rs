@@ -8,12 +8,12 @@
 //! [`InflateStream`] in fixed-size chunks and requires **zero** allocations
 //! after warm-up.
 //!
-//! Everything lives in ONE `#[test]` on purpose: the counting allocator is
-//! process-wide, so a second test in this binary would pollute the counters
-//! under `cargo test` (which runs tests as threads rather than processes).
+//! Allocations are counted per thread. The decoder works on the thread that
+//! calls it, while the test harness has threads of its own, and allocates
+//! there to report a test that has been running for more than a minute.
 
 use std::alloc::{GlobalAlloc, Layout, System};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
 
 use oxiarc_core::traits::FlushMode;
 use oxiarc_deflate::{Deflater, InflateStatus, InflateStream};
@@ -21,7 +21,15 @@ use oxiarc_deflate::{Deflater, InflateStatus, InflateStream};
 #[path = "common/blocks.rs"]
 mod blocks;
 
-static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+thread_local! {
+    // Neither initialised lazily nor dropped, so that touching it from within
+    // the allocator does not allocate.
+    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn count_one() {
+    ALLOCATIONS.with(|count| count.set(count.get().wrapping_add(1)));
+}
 
 /// A pass-through allocator that counts allocation calls.
 ///
@@ -32,8 +40,9 @@ struct Counting;
 // SAFETY: `GlobalAlloc` requires that a returned block fits the requested
 // layout (or is null on failure) and that no method unwinds. Every method
 // below hands its arguments unchanged to `System`, which meets the first
-// part, and the only bookkeeping is an atomic `fetch_add` (which wraps
-// rather than panics), so nothing here can unwind.
+// part, and the only bookkeeping is a wrapping addition to a thread-local
+// `Cell` that has no destructor (so `with` cannot fail either): nothing here
+// can unwind.
 unsafe impl GlobalAlloc for Counting {
     // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract (`layout`
     // has a non-zero size); this implementation adds no requirement.
@@ -42,7 +51,7 @@ unsafe impl GlobalAlloc for Counting {
         // identical precondition holds.
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            count_one();
         }
         ptr
     }
@@ -65,7 +74,7 @@ unsafe impl GlobalAlloc for Counting {
         // preconditions are the ones the caller already met.
         let out = unsafe { System.realloc(ptr, layout, new_size) };
         if !out.is_null() {
-            ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+            count_one();
         }
         out
     }
@@ -75,7 +84,7 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOCATOR: Counting = Counting;
 
 fn allocations() -> usize {
-    ALLOCATIONS.load(Ordering::Relaxed)
+    ALLOCATIONS.with(Cell::get)
 }
 
 /// A JSON-ish body: compressible enough that the encoder picks dynamic blocks,

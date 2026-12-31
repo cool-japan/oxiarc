@@ -119,6 +119,24 @@ fn a_link_left_by_an_earlier_run_is_not_followed() {
     });
 }
 
+/// Drive letters are dropped where a path can start with one; any other colon
+/// belongs to the name, as in the manual pages of Perl's `B::` modules.
+#[test]
+fn drives_are_dropped_and_other_colons_kept() {
+    let entries = [
+        File("/C:/../outside/victim", b"1"),
+        File("C:D:two", b"2"),
+        File("man3/B::Deparse.3pm", b"3"),
+    ];
+    in_every_format("colon", &entries, |scratch, archive| {
+        let output = scratch.run(&["extract", archive, "-o", "out"]);
+        assert_eq!(code(&output), 0, "{output:?}");
+        assert_eq!(scratch.read("out/outside/victim"), b"1");
+        assert_eq!(scratch.read("out/two"), b"2");
+        assert_eq!(scratch.read("out/man3/B::Deparse.3pm"), b"3");
+    });
+}
+
 /// `x -> .` makes `x/..` look like it stays inside while it leads out.
 #[test]
 fn stacked_links_are_no_way_out() {

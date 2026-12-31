@@ -7,7 +7,7 @@ Command-line interface for OxiArc - The Oxidized Archiver.
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
 ![Status](https://img.shields.io/badge/status-Stable-brightgreen)
 
-**Version: 0.4.3 (Unreleased) | 191 tests passing**
+**Version: 0.4.3 (2026-12-31) | 196 tests passing**
 
 
 ## Features
@@ -35,10 +35,16 @@ A Pure Rust CLI tool for working with archive files. Supports listing, extractin
 ## Installation
 
 ```bash
+# From crates.io
+cargo install oxiarc-cli
+
+# With Homebrew
+brew install cool-japan/tap/oxiarc
+
 # Build from source
 cargo build --release -p oxiarc-cli
 
-# Install globally
+# Install what you built
 cargo install --path oxiarc-cli
 
 # Or run directly
@@ -171,6 +177,11 @@ Links that lead outside the output directory are not created unless
 `--allow-external-links` is given, and nothing is ever written *through* a
 symbolic link, including one that was there before. An entry that is refused
 is reported, the rest is extracted, and the exit code is 1.
+
+Names are made safe first: `..`, a leading `/` and drive letters in front are
+dropped. Names that Windows reserves, such as `NUL.txt`, and names ending in a
+dot or a space get a `_`, on Windows also in the place of a colon. With
+`--strict-names`, such entries are refused instead.
 
 ### cat
 

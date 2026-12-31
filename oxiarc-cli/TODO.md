@@ -1,4 +1,4 @@
-# oxiarc-cli - Development Status (v0.4.3, Unreleased)
+# oxiarc-cli - Development Status (v0.4.3, 2026-12-31)
 
 ## Completed Features (COMPLETE)
 

@@ -28,18 +28,31 @@ pub fn is_reserved_name(basename: &str) -> bool {
     RESERVED_EXACT.iter().any(|r| upper == *r) || RESERVED_PREFIX.iter().any(|r| upper == *r)
 }
 
-/// If `part` begins with a Windows drive designator (`C:`, `d:foo`, …), return
-/// the portion after the `X:` prefix; otherwise return `part` unchanged.
+/// If `part` begins with Windows drive designators (`C:`, `d:foo`, …), return
+/// what follows them; otherwise return `part` unchanged.
 ///
 /// This strips `Component::Prefix`-style drive markers that would otherwise
-/// survive naive `/`-splitting on non-Windows hosts.
-fn strip_drive_prefix(part: &str) -> &str {
-    let bytes = part.as_bytes();
-    if bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic() {
-        &part[2..]
-    } else {
-        part
+/// survive naive `/`-splitting on non-Windows hosts. All of them go: the `C:x`
+/// that `C:C:x` would leave behind is again a path on a drive, and joining
+/// such a path to a directory on Windows replaces the directory.
+fn strip_drive_prefix(mut part: &str) -> &str {
+    while let [letter, b':', ..] = part.as_bytes() {
+        if !letter.is_ascii_alphabetic() {
+            break;
+        }
+        part = &part[2..];
     }
+    part
+}
+
+/// On Windows, `notes.txt:x` is no file name but the hidden stream `x` of the
+/// file `notes.txt`. Put `_` in the place of the colon, or refuse the name in
+/// `strict` mode.
+fn replace_stream_separator(name: &str, strict: bool) -> Result<String, String> {
+    if strict && name.contains(':') {
+        return Err(format!("':' in filename: {}", name));
+    }
+    Ok(name.replace(':', "_"))
 }
 
 /// Trailing `.` and space characters are stripped by Windows when creating a
@@ -96,14 +109,23 @@ pub fn sanitize_reserved_name(name: &str, strict: bool) -> Result<String, String
 ///
 /// This is the first line of defense against Zip-Slip: it treats both `/` and
 /// `\` as separators (so `..\..\` traversal is caught on non-Windows hosts
-/// too), drops `.`/`..`/root/drive-prefix components, and applies
-/// [`sanitize_reserved_name`] to each surviving component. A trailing `/`
-/// (directory marker in ZIP/TAR) is preserved when the result is non-empty.
+/// too), drops `.`/`..`/root components and drive designators in front of the
+/// path, and applies [`sanitize_reserved_name`] to each surviving component. A
+/// trailing `/` (directory marker in ZIP/TAR) is preserved when the result is
+/// non-empty.
+///
+/// A colon further back is part of the name (`man3/B::Deparse.3pm`), except on
+/// Windows, where it becomes `_`.
 ///
 /// The returned string is always a clean relative path with no traversal
-/// components; callers still apply a defense-in-depth containment check after
-/// joining it to the output root.
+/// components; callers still make sure that each component is a plain name
+/// before they extend a path with it.
 pub fn sanitize_relative_path(rel: &str, strict: bool) -> Result<String, String> {
+    sanitize_path_for(rel, strict, cfg!(windows))
+}
+
+/// [`sanitize_relative_path`] on Windows or on another system.
+fn sanitize_path_for(rel: &str, strict: bool, windows: bool) -> Result<String, String> {
     if rel.is_empty() {
         return Ok(String::new());
     }
@@ -122,12 +144,22 @@ pub fn sanitize_relative_path(rel: &str, strict: bool) -> Result<String, String>
         if raw == "." || raw == ".." {
             continue;
         }
-        // Drop drive designators (`C:`), keeping any tail (`C:foo` -> `foo`).
-        let cleaned = strip_drive_prefix(raw);
+        // Drop drive designators (`C:`), keeping any tail (`C:foo` -> `foo`),
+        // as long as nothing else has been kept: `/C:/x` starts with one, too.
+        let cleaned = if parts.is_empty() {
+            strip_drive_prefix(raw)
+        } else {
+            raw
+        };
         if cleaned.is_empty() || cleaned == "." || cleaned == ".." {
             continue;
         }
-        parts.push(sanitize_reserved_name(cleaned, strict)?);
+        if windows {
+            let cleaned = replace_stream_separator(cleaned, strict)?;
+            parts.push(sanitize_reserved_name(&cleaned, strict)?);
+        } else {
+            parts.push(sanitize_reserved_name(cleaned, strict)?);
+        }
     }
 
     let mut out = parts.join("/");
@@ -278,6 +310,49 @@ mod tests {
             sanitize_relative_path("C:relative/file", false).expect("path"),
             "relative/file"
         );
+    }
+
+    #[test]
+    fn no_drive_is_left_in_front() {
+        for name in [
+            "C:C:a/b",
+            "c:D:/e:a/b",
+            "/C:/a/b",
+            "./C:a/b",
+            r"..\C:\a\b",
+            r"\\?\C:\..\?\D:a\b",
+        ] {
+            for windows in [false, true] {
+                let clean = sanitize_path_for(name, false, windows).expect("path");
+                assert!(clean.ends_with("a/b"), "{name:?} became {clean:?}");
+                let drive = strip_drive_prefix(&clean) != clean;
+                assert!(!drive, "{name:?} became {clean:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_colon_inside_the_path_belongs_to_the_name_except_on_windows() {
+        for (name, elsewhere, windows) in [
+            (
+                "man3/B::Deparse.3pm",
+                "man3/B::Deparse.3pm",
+                "man3/B__Deparse.3pm",
+            ),
+            ("log/12:30.txt", "log/12:30.txt", "log/12_30.txt"),
+            ("a/C:evil", "a/C:evil", "a/C_evil"),
+            ("notes.txt:hidden", "notes.txt:hidden", "notes.txt_hidden"),
+            // Only without the colon is it a device.
+            ("a/NUL:", "a/NUL:", "a/NUL_"),
+        ] {
+            assert_eq!(
+                sanitize_path_for(name, false, false).as_deref(),
+                Ok(elsewhere)
+            );
+            assert_eq!(sanitize_path_for(name, false, true).as_deref(), Ok(windows));
+            assert!(sanitize_path_for(name, true, true).is_err(), "{name:?}");
+        }
+        assert!(sanitize_path_for("log/12:30.txt", true, false).is_ok());
     }
 
     #[test]

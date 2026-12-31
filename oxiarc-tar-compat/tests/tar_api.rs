@@ -226,14 +226,15 @@ fn header_bytes_match_python_tarfile() -> TestResult {
     Ok(())
 }
 
-/// GNU tar lists and extracts our archive, including the `././@LongLink`
-/// long name.
+/// The system's tar, GNU or BSD, lists our archive, including the
+/// `././@LongLink` long name.
 #[test]
 fn gnu_tar_accepts_our_archive() -> TestResult {
     let plain = tract_style_archive(Vec::new(), 1_700_000_000)?;
     let child = Command::new("tar")
         .args(["-tvf", "-"])
         .env("TZ", "UTC")
+        .env("LC_ALL", "C")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -254,7 +255,11 @@ fn gnu_tar_accepts_our_archive() -> TestResult {
     );
     assert!(listing.contains("graph.nnef"));
     assert!(listing.contains(&format!("{}.dat", "w".repeat(130))));
-    assert!(listing.contains("2023-11-14"));
+    // GNU tar writes the date like this, and the bsdtar of macOS like that.
+    assert!(
+        listing.contains("2023-11-14") || listing.contains("Nov 14  2023"),
+        "{listing}"
+    );
     Ok(())
 }
 

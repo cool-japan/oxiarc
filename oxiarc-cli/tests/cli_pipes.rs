@@ -110,6 +110,51 @@ fn compressed_tars_are_archives() {
 }
 
 #[test]
+fn every_format_compresses_and_heeds_the_level() {
+    let scratch = Scratch::new("levels");
+    // Words in no regular order: something to find, but not one long match.
+    let mut state = 1u32;
+    let mut text = String::new();
+    while text.len() < 300_000 {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        let word =
+            ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"][(state >> 16) as usize % 6];
+        text.push_str(word);
+        text.push(if state >> 28 == 0 { '\n' } else { ' ' });
+    }
+    scratch.write("text", &text);
+    for format in FORMATS {
+        for name in [format!("x.{format}"), format!("x.tar.{format}")] {
+            let size = |level: &str| {
+                let _ = std::fs::remove_file(scratch.path(&name));
+                scratch.ok(&["create", "-l", level, &name, "text"]);
+                assert_eq!(
+                    scratch.ok(&["cat", &name]),
+                    text.as_bytes(),
+                    "{name} -l {level}"
+                );
+                scratch.read(&name).len()
+            };
+            let (normal, best) = (size("normal"), size("best"));
+            // Snappy, the weakest of them, gets to 57 %.
+            assert!(
+                normal < text.len() * 2 / 3,
+                "{name}: {normal} of {} bytes",
+                text.len()
+            );
+            assert!(
+                best <= normal + normal / 100,
+                "{name}: best {best}, normal {normal}"
+            );
+            if format == "zst" {
+                assert!(size("store") > text.len(), "{name}: `store` stores");
+                assert!(size("fast") < text.len() * 2 / 3, "{name}");
+            }
+        }
+    }
+}
+
+#[test]
 fn a_ready_made_tar_is_only_compressed() {
     let scratch = Scratch::new("premade");
     scratch.write("a.txt", "a");

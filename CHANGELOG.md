@@ -5,7 +5,7 @@ All notable changes to the OxiArc project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.4.3] - Unreleased
+## [0.4.3] - 2026-12-31
 
 ### Security
 
@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Archive::unpack` no longer write through symbolic links that lead out of the
   destination, and look up hard link targets there instead of in the current
   directory. `ZipArchive::extract` no longer writes through symbolic links.
+- `Entry::sanitized_name` of oxiarc-core could return a path on a Windows
+  drive, such as `C:/x` for an entry named `/C:/x`. A program that joins it to
+  an output directory would then write elsewhere on Windows. The result no
+  longer starts with a drive, and on Windows `_` takes the place of any other
+  colon, behind which the name of a hidden stream would start. Affected:
+  oxiarc-core through 0.4.2 on Windows; `oxiarc extract` does not use the
+  function and refused such names. Fixed in 0.4.3.
 
 ### Added
 
@@ -53,6 +60,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ZipEntryOptions` and `DosDateTime`; `TarReader::{header, copy_raw,
   copy_raw_globals}`, `TarWriter::add_raw_blocks`; `LzhWriter::set_entry_time`.
 - `oxiarc-lzma`: `XzReader::decompress_prefix`.
+- Only in the repository, not on crates.io: `oxiarc-flate2-compat`,
+  `oxiarc-miniz-compat`, `oxiarc-snap-compat`, `oxiarc-lz4flex-compat`,
+  `oxiarc-zip-compat` and `oxiarc-tar-compat` with the APIs of `flate2`,
+  `miniz_oxide`, `snap`, `lz4_flex`, `zip` and `tar`, and in `shims/` packages
+  with the original names for use with `[patch.crates-io]`.
 
 ### Changed
 
@@ -77,6 +89,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   panic.
 - Hard links in TAR are extracted and converted with their content instead of
   being left out.
+- `extract` no longer cuts off the start of names like `man3/B::Deparse.3pm`
+  as if it were a drive letter. On Windows, which has no colons in file names,
+  they become `_`.
+- `create` and `convert` compress `.zst` files. They only stored the data, so
+  the result was no smaller than the input.
+- `-l best` for `.xz` took many times longer than `-l normal` and gave larger
+  files. It is now the same as `normal`, the best this encoder can do.
 - `convert` keeps permissions, modification times and symbolic links.
 - `add` keeps the attributes of the entries that were there, and no longer
   leaves files from Windows ZIPs without any permissions.
@@ -84,8 +103,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the end record, as other tools do, and keep that data when changed.
 - `add`, `put`, `create`, `convert` and `exec` write to a temporary file and
   rename it, so a failure leaves neither a damaged archive nor a partial one.
-- Tests: XZ filters that the installed `xz` does not know are skipped; the
-  ZSTD oracle for TIFF uses Pillow where `tifffile` lacks `imagecodecs`.
+- Tests: comparisons that the installed reference tool cannot take part in are
+  skipped: XZ filters that `xz` does not know, 12-bit and lossless JPEG with a
+  `cjpeg` before 3.0, and `compress -b 9` of `ncompress`, which cannot read its
+  own output. The ZSTD oracle for TIFF uses Pillow where `tifffile` lacks
+  `imagecodecs`.
 
 ## [0.4.2] - 2026-09-12
 
@@ -2937,7 +2959,8 @@ All crates published at version 0.2.0:
 - Full documentation with examples
 - Workspace-based dependency management
 
-[Unreleased]: https://github.com/cool-japan/oxiarc/compare/v0.4.2...HEAD
+[Unreleased]: https://github.com/cool-japan/oxiarc/compare/v0.4.3...HEAD
+[0.4.3]: https://github.com/cool-japan/oxiarc/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/cool-japan/oxiarc/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/cool-japan/oxiarc/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/cool-japan/oxiarc/compare/v0.3.6...v0.4.0

@@ -7,7 +7,7 @@ Container format support for OxiArc - parsing and extraction of archive formats.
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)
 ![Status](https://img.shields.io/badge/status-Stable-brightgreen)
 
-**Version: 0.4.3 (2026-09-08) | 614 tests passing (583 via nextest + 31 doctests, `--all-features`)**
+**Version: 0.4.3 (2026-12-31) | 635 tests passing (596 via nextest + 39 doctests, `--all-features`)**
 
 
 ## Features

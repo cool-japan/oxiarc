@@ -7,7 +7,7 @@ no `unsafe`.
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 ![Status](https://img.shields.io/badge/status-Stable-brightgreen)
 
-**Version: 0.4.3 (2026-09-12) | 619 tests passing (591 via nextest + 28 doctests,
+**Version: 0.4.3 (2026-12-31) | 619 tests passing (591 via nextest + 28 doctests,
 `--all-features`)** — the decoder and the encoder are both complete
 and byte-parity verified against libjpeg-turbo, including the arithmetic
 entropy coder, reduced-/enlarged-scale decode and the `zune_jpeg` /
