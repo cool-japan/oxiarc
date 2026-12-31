@@ -101,7 +101,7 @@ impl GzipDecoder {
     /// Handles concatenated multi-member streams per RFC 1952 §2.2: after
     /// each member's trailer, another member may follow and all members'
     /// decompressed contents are concatenated. This is the format produced
-    /// by `gzip -c a b`, `pigz`, and [`crate::parallel::compress_gzip_parallel`].
+    /// by `gzip -c a b`, `pigz`, and `compress_gzip_parallel` (feature `parallel`).
     ///
     /// Trailing zero padding after the final member is tolerated (as in the
     /// `gzip` CLI and Python's `gzip` module, e.g. for tape-block padding);

@@ -379,6 +379,27 @@ mod oracle {
             .unwrap_or(false)
     }
 
+    /// Whether the installed `xz` knows the bare BCJ flag `flag`.
+    ///
+    /// Only the two filters newer than XZ Utils 5.2 may be missing: `--arm64`
+    /// (5.4) and `--riscv` (5.6). Every other flag answers `true` without a
+    /// probe, so a failure there still reaches the caller's assertion.
+    fn xz_supports(flag: &str) -> bool {
+        if !matches!(flag, "--arm64" | "--riscv") {
+            return true;
+        }
+        let supported = Command::new("xz")
+            .args(["--format=raw", "-c", flag, "--lzma2=preset=1"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map(|out| out.status.success())
+            .unwrap_or(false);
+        if !supported {
+            eprintln!("[xz-oracle] this `xz` has no {flag} filter; skipping that filter");
+        }
+        supported
+    }
+
     /// `xz` CLI output at several presets and check types (including the
     /// `--check=none` that libtiff writes) must decode through the new
     /// bounded entry points.
@@ -501,7 +522,7 @@ mod oracle {
         riscv_code.truncate(64 * 1024);
         payloads.push(("riscv-code".to_string(), riscv_code));
 
-        let filter_flags = [
+        let filter_flags: Vec<&str> = [
             "--x86",
             "--powerpc",
             "--ia64",
@@ -513,13 +534,16 @@ mod oracle {
             "--delta=dist=1",
             "--delta=dist=3",
             "--delta=dist=256",
-        ];
+        ]
+        .into_iter()
+        .filter(|flag| xz_supports(flag))
+        .collect();
 
         let mut checked = 0usize;
         for (name, payload) in &payloads {
             let raw = dir.join(format!("{name}.bin"));
             std::fs::write(&raw, payload).expect("write payload");
-            for flag in filter_flags {
+            for &flag in &filter_flags {
                 let output = Command::new("xz")
                     .args(["-T1", "-c", flag, "--lzma2=preset=1"])
                     .arg(&raw)
@@ -546,8 +570,8 @@ mod oracle {
         }
 
         eprintln!(
-            "[xz-oracle] {checked} `xz` filter-chain streams (8 BCJ converters + Delta) \
-             decoded byte-identically"
+            "[xz-oracle] {checked} `xz` filter-chain streams decoded byte-identically: {}",
+            filter_flags.join(" ")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

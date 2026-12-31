@@ -1,371 +1,167 @@
 //! Test command implementation.
 
+use crate::archive_io::{Archive, Item, OpenOptions};
+use crate::error::{CliError, CliResult, EXIT_CHECK_FAILED, EXIT_IO, EXIT_USAGE};
+use crate::limits::Limits;
+use crate::output::{Out, outln};
+use crate::pack::OutputFormat;
 use crate::style::Styler;
-use crate::utils::{input_display_name, open_input};
-use oxiarc_archive::{
-    ArchiveFormat, BrotliReader, Bzip2Reader, CabReader, Lz4Reader, SevenZReader, SnappyReader,
-    ZipReader, ZstdReader,
-};
-use std::io::{Seek, SeekFrom};
+use crate::utils::input_display_name;
+use serde::Serialize;
 
-pub fn cmd_test(
-    archive: &str,
-    verbose: bool,
-    quiet: bool,
-    styler: &Styler,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut reader = open_input(archive)?;
+/// Everything `test` was asked to do.
+pub struct TestArgs<'a> {
+    pub archive: &'a str,
+    pub verbose: bool,
+    pub json: bool,
+    pub format: Option<OutputFormat>,
+    pub password: Option<String>,
+    pub limits: Limits,
+}
 
-    // `detect_with_path` adds a filename-extension fallback for the magic-less
-    // formats (raw Brotli `.br`, raw Snappy `.sz`); `-` (stdin) has no
-    // extension, so it degrades to plain content detection.
-    let (format, _) = ArchiveFormat::detect_with_path(&mut reader, archive)?;
-    reader.seek(SeekFrom::Start(0))?;
+#[derive(Serialize)]
+struct EntryResult {
+    name: String,
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
 
-    // Name used for single-stream (non-archive) formats that carry no internal
-    // entry name. `<stdin>`'s stem is meaningless, so fall back to "stdin".
-    let stem = if archive == "-" {
-        "stdin".to_string()
-    } else {
-        std::path::Path::new(archive)
-            .file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
+#[derive(Serialize)]
+struct Report {
+    archive: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compression: Option<String>,
+    ok: bool,
+    total: usize,
+    passed: usize,
+    failed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+    entries: Vec<EntryResult>,
+}
+
+pub fn cmd_test(args: TestArgs<'_>, out: &mut Out, styler: &Styler) -> CliResult<()> {
+    let options = OpenOptions {
+        format: args.format,
+        password: args.password.clone(),
+        limits: args.limits,
+        ..OpenOptions::default()
     };
-
-    if !quiet {
-        println!("Testing {} ({})", input_display_name(archive), format);
+    let mut archive = match Archive::open(args.archive, options, out) {
+        Ok(archive) => archive,
+        // Too damaged to open: that is a finding, not a failure to check.
+        Err(e) => {
+            let e = e.into_failed_check();
+            if args.json && e.code() == EXIT_CHECK_FAILED {
+                let report = Report {
+                    archive: input_display_name(args.archive),
+                    format: None,
+                    compression: None,
+                    ok: false,
+                    total: 0,
+                    passed: 0,
+                    failed: 0,
+                    error: Some(e.to_string()),
+                    entries: Vec::new(),
+                };
+                out.line(serde_json::to_string_pretty(&report)?)?;
+            }
+            return Err(e);
+        }
+    };
+    let format = archive.format_name();
+    let text = !args.json;
+    if text && !out.is_quiet() {
+        outln!(out, "Testing {} ({format})", archive.display);
     }
 
-    let mut total_files = 0usize;
-    let mut ok_count = 0usize;
-    let mut error_count = 0usize;
-    let mut errors: Vec<(String, String)> = Vec::new();
+    let mut entries = Vec::new();
+    for index in 0..archive.items.len() {
+        let item = &archive.items[index];
+        // Links count as tested: reading the archive has verified all there
+        // is to them.
+        if item.is_dir() {
+            continue;
+        }
+        let name = shown_name(&archive, item);
+        let result = archive.read_to(index, |_| Ok(()));
+        match &result {
+            // A limit, a missing password or a failing disk says nothing
+            // about the archive being intact.
+            Err(e) if e.is_limit() || matches!(e.code(), EXIT_IO | EXIT_USAGE) => {
+                return result.map(|_| ());
+            }
+            Ok(_) if text && args.verbose => outln!(out, "  OK: {name}"),
+            Err(e) if text && args.verbose => outln!(out, "  FAILED: {name} - {e}"),
+            _ => {}
+        }
+        entries.push(EntryResult {
+            name,
+            ok: result.is_ok(),
+            size: result.as_ref().ok().copied(),
+            error: result.err().map(|e| e.to_string()),
+        });
+    }
 
-    match format {
-        ArchiveFormat::Zip => {
-            let mut zip = ZipReader::new(reader)?;
-            let entries: Vec<_> = zip.entries().to_vec();
-
+    let total = entries.len();
+    let passed = entries.iter().filter(|e| e.ok).count();
+    let failed = total - passed;
+    if args.json {
+        let report = Report {
+            archive: archive.display.clone(),
+            format: Some(archive.format.to_string()),
+            compression: archive.outer.map(|c| c.archive_format().to_string()),
+            ok: failed == 0,
+            total,
+            passed,
+            failed,
+            error: None,
+            entries,
+        };
+        out.line(serde_json::to_string_pretty(&report)?)?;
+    } else {
+        if !out.is_quiet() {
+            outln!(out);
+            outln!(out, "Test results:");
+            outln!(out, "  Total files: {total}");
+            outln!(out, "  OK: {passed}");
+            outln!(out, "  Failed: {failed}");
+        }
+        // Verbose mode has shown the failures where they happened.
+        if failed > 0 && !args.verbose {
+            outln!(out);
+            outln!(out, "{}", styler.error("Errors:"));
             for entry in &entries {
-                if entry.is_dir() {
-                    continue;
-                }
-                total_files += 1;
-
-                match zip.extract(entry) {
-                    Ok(_) => {
-                        ok_count += 1;
-                        if verbose {
-                            println!("  OK: {}", entry.name);
-                        }
-                    }
-                    Err(e) => {
-                        error_count += 1;
-                        errors.push((entry.name.clone(), e.to_string()));
-                        if verbose {
-                            println!("  FAILED: {} - {}", entry.name, e);
-                        }
-                    }
+                if let Some(error) = &entry.error {
+                    outln!(
+                        out,
+                        "  {}: {}",
+                        styler.path(&entry.name),
+                        styler.error(error)
+                    );
                 }
             }
-        }
-        ArchiveFormat::Gzip => {
-            total_files = 1;
-            let mut gzip = oxiarc_archive::GzipReader::new(reader)?;
-            let name = gzip
-                .header()
-                .filename
-                .clone()
-                .unwrap_or_else(|| "<unnamed>".to_string());
-
-            match gzip.decompress() {
-                Ok(_) => {
-                    ok_count = 1;
-                    if verbose {
-                        println!("  OK: {}", name);
-                    }
-                }
-                Err(e) => {
-                    error_count = 1;
-                    errors.push((name.clone(), e.to_string()));
-                    if verbose {
-                        println!("  FAILED: {} - {}", name, e);
-                    }
-                }
-            }
-        }
-        ArchiveFormat::Tar => {
-            let mut tar = oxiarc_archive::TarReader::new(reader)?;
-            let entries: Vec<_> = tar.entries().to_vec();
-
-            for entry in &entries {
-                if entry.is_dir() {
-                    continue;
-                }
-                total_files += 1;
-
-                match tar.extract_to_vec(entry) {
-                    Ok(_) => {
-                        ok_count += 1;
-                        if verbose {
-                            println!("  OK: {}", entry.name);
-                        }
-                    }
-                    Err(e) => {
-                        error_count += 1;
-                        errors.push((entry.name.clone(), e.to_string()));
-                        if verbose {
-                            println!("  FAILED: {} - {}", entry.name, e);
-                        }
-                    }
-                }
-            }
-        }
-        ArchiveFormat::Lzh => {
-            let mut lzh = oxiarc_archive::LzhReader::new(reader)?;
-            let entries: Vec<_> = lzh.entries().to_vec();
-
-            for entry in &entries {
-                if entry.is_dir() {
-                    continue;
-                }
-                total_files += 1;
-
-                match lzh.extract_to_vec(entry) {
-                    Ok(_) => {
-                        ok_count += 1;
-                        if verbose {
-                            println!("  OK: {}", entry.name);
-                        }
-                    }
-                    Err(e) => {
-                        error_count += 1;
-                        errors.push((entry.name.clone(), e.to_string()));
-                        if verbose {
-                            println!("  FAILED: {} - {}", entry.name, e);
-                        }
-                    }
-                }
-            }
-        }
-        ArchiveFormat::Xz => {
-            total_files = 1;
-            let name = stem.clone();
-
-            match oxiarc_archive::xz::decompress(&mut reader) {
-                Ok(_) => {
-                    ok_count = 1;
-                    if verbose {
-                        println!("  OK: {}", name);
-                    }
-                }
-                Err(e) => {
-                    error_count = 1;
-                    errors.push((name.clone(), e.to_string()));
-                    if verbose {
-                        println!("  FAILED: {} - {}", name, e);
-                    }
-                }
-            }
-        }
-        ArchiveFormat::Lz4 => {
-            total_files = 1;
-            let name = stem.clone();
-
-            let mut lz4 = Lz4Reader::new(reader)?;
-            match lz4.decompress() {
-                Ok(_) => {
-                    ok_count = 1;
-                    if verbose {
-                        println!("  OK: {}", name);
-                    }
-                }
-                Err(e) => {
-                    error_count = 1;
-                    errors.push((name.clone(), e.to_string()));
-                    if verbose {
-                        println!("  FAILED: {} - {}", name, e);
-                    }
-                }
-            }
-        }
-        ArchiveFormat::Zstd => {
-            total_files = 1;
-            let name = stem.clone();
-
-            let mut zstd = ZstdReader::new(reader)?;
-            match zstd.decompress() {
-                Ok(_) => {
-                    ok_count = 1;
-                    if verbose {
-                        println!("  OK: {}", name);
-                    }
-                }
-                Err(e) => {
-                    error_count = 1;
-                    errors.push((name.clone(), e.to_string()));
-                    if verbose {
-                        println!("  FAILED: {} - {}", name, e);
-                    }
-                }
-            }
-        }
-        ArchiveFormat::Bzip2 => {
-            total_files = 1;
-            let name = stem.clone();
-
-            let mut bzip2 = Bzip2Reader::new(reader)?;
-            match bzip2.decompress() {
-                Ok(_) => {
-                    ok_count = 1;
-                    if verbose {
-                        println!("  OK: {}", name);
-                    }
-                }
-                Err(e) => {
-                    error_count = 1;
-                    errors.push((name.clone(), e.to_string()));
-                    if verbose {
-                        println!("  FAILED: {} - {}", name, e);
-                    }
-                }
-            }
-        }
-        ArchiveFormat::Brotli => {
-            total_files = 1;
-            let name = stem.clone();
-
-            let mut brotli = BrotliReader::new(reader)?;
-            match brotli.decompress() {
-                Ok(_) => {
-                    ok_count = 1;
-                    if verbose {
-                        println!("  OK: {}", name);
-                    }
-                }
-                Err(e) => {
-                    error_count = 1;
-                    errors.push((name.clone(), e.to_string()));
-                    if verbose {
-                        println!("  FAILED: {} - {}", name, e);
-                    }
-                }
-            }
-        }
-        ArchiveFormat::Snappy => {
-            total_files = 1;
-            let name = stem.clone();
-
-            let mut snappy = SnappyReader::new(reader)?;
-            match snappy.decompress() {
-                Ok(_) => {
-                    ok_count = 1;
-                    if verbose {
-                        println!("  OK: {}", name);
-                    }
-                }
-                Err(e) => {
-                    error_count = 1;
-                    errors.push((name.clone(), e.to_string()));
-                    if verbose {
-                        println!("  FAILED: {} - {}", name, e);
-                    }
-                }
-            }
-        }
-        ArchiveFormat::SevenZip => {
-            let mut sevenz = SevenZReader::new(reader)?;
-            let entries: Vec<_> = sevenz.sevenz_entries().to_vec();
-
-            for (i, entry) in entries.iter().enumerate() {
-                if entry.is_dir {
-                    continue;
-                }
-                total_files += 1;
-
-                match sevenz.extract(i) {
-                    Ok(_) => {
-                        ok_count += 1;
-                        if verbose {
-                            println!("  OK: {}", entry.name);
-                        }
-                    }
-                    Err(e) => {
-                        error_count += 1;
-                        errors.push((entry.name.clone(), e.to_string()));
-                        if verbose {
-                            println!("  FAILED: {} - {}", entry.name, e);
-                        }
-                    }
-                }
-            }
-        }
-        ArchiveFormat::Cab => {
-            let mut cab = CabReader::new(reader)?;
-            let entries: Vec<_> = cab.entries().to_vec();
-
-            for entry in &entries {
-                if entry.is_dir() {
-                    continue;
-                }
-                total_files += 1;
-
-                match cab.extract(entry) {
-                    Ok(_) => {
-                        ok_count += 1;
-                        if verbose {
-                            println!("  OK: {}", entry.name);
-                        }
-                    }
-                    Err(e) => {
-                        error_count += 1;
-                        errors.push((entry.name.clone(), e.to_string()));
-                        if verbose {
-                            println!("  FAILED: {} - {}", entry.name, e);
-                        }
-                    }
-                }
-            }
-        }
-        _ => {
-            let hint = crate::utils::image_format_hint(&mut reader);
-            return Err(format!(
-                "unsupported or unrecognized archive format for {}: {}{hint}",
-                input_display_name(archive),
-                format
-            )
-            .into());
         }
     }
-
-    if !quiet {
-        println!();
-        println!("Test results:");
-        println!("  Total files: {}", total_files);
-        println!("  OK: {}", ok_count);
-        println!("  Failed: {}", error_count);
+    if failed > 0 {
+        return Err(CliError::silent(EXIT_CHECK_FAILED));
     }
-
-    // Surface the concrete failures whenever they were not already shown
-    // inline (verbose mode prints each FAILED line as it happens). These are
-    // genuine errors, so they are emitted even under --quiet.
-    if !errors.is_empty() && !verbose {
-        println!();
-        println!("{}", styler.error("Errors:"));
-        for (name, err) in &errors {
-            println!("  {}: {}", styler.path(name), styler.error(err));
-        }
-    }
-
-    if error_count > 0 {
-        std::process::exit(2);
-    }
-
-    if !quiet {
-        println!();
-        println!("{}", styler.success("All files OK"));
+    if text && !out.is_quiet() {
+        outln!(out);
+        outln!(out, "{}", styler.success("All files OK"));
     }
     Ok(())
+}
+
+fn shown_name(archive: &Archive, item: &Item) -> String {
+    if archive.is_stream() && archive.display == "<stdin>" {
+        archive.display.clone()
+    } else {
+        item.name().to_string()
+    }
 }

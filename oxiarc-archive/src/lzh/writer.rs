@@ -40,6 +40,8 @@ pub struct LzhWriter<W: Write> {
     finished: bool,
     /// LZH header level to write (0, 1, 2, or 3).
     header_level: u8,
+    /// Timestamp for subsequent entries; `None` uses the current time.
+    entry_time: Option<u32>,
     /// Entry index counter for progress reporting.
     entry_index: u64,
     /// Optional progress handle.
@@ -55,6 +57,7 @@ impl<W: Write> LzhWriter<W> {
             compression: LzhCompressionLevel::default(),
             finished: false,
             header_level: 2,
+            entry_time: None,
             entry_index: 0,
             progress: None,
         }
@@ -120,6 +123,25 @@ impl<W: Write> LzhWriter<W> {
         self
     }
 
+    /// Set the modification time (seconds since the Unix epoch) recorded for
+    /// subsequent files and directories. `None`, the default, records the
+    /// time each entry is added.
+    ///
+    /// ```
+    /// use oxiarc_archive::LzhWriter;
+    /// let build = || -> oxiarc_core::error::Result<Vec<u8>> {
+    ///     let mut w = LzhWriter::new(Vec::new());
+    ///     w.set_entry_time(Some(1_700_000_000));
+    ///     w.add_file("a.txt", b"same every time")?;
+    ///     w.into_inner()
+    /// };
+    /// assert_eq!(build()?, build()?);
+    /// # Ok::<(), oxiarc_core::error::OxiArcError>(())
+    /// ```
+    pub fn set_entry_time(&mut self, unix_secs: Option<u32>) {
+        self.entry_time = unix_secs;
+    }
+
     /// Set the compression level for subsequent files.
     pub fn set_compression(&mut self, level: LzhCompressionLevel) {
         self.compression = level;
@@ -167,7 +189,7 @@ impl<W: Write> LzhWriter<W> {
         };
 
         let crc16 = Crc16::compute(data);
-        let mtime = Self::current_unix_time();
+        let mtime = self.entry_time.unwrap_or_else(Self::current_unix_time);
 
         // Emit progress: entry start (exactly once per logical file)
         let idx = self.entry_index;
@@ -364,7 +386,7 @@ impl<W: Write> LzhWriter<W> {
             format!("{}/", name)
         };
 
-        let mtime = Self::current_unix_time();
+        let mtime = self.entry_time.unwrap_or_else(Self::current_unix_time);
 
         // Emit progress: entry start
         let idx = self.entry_index;

@@ -1,13 +1,16 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH oxiarc-detect 1  "oxiarc-detect 0.4.2" 
+.TH oxiarc-detect 1  "oxiarc-detect 0.4.3" 
 .SH NAME
 oxiarc\-detect \- Detect archive format, or a PNG/JPEG/TIFF image
 .SH SYNOPSIS
-\fBoxiarc\-detect\fR [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIFILE\fR> 
+\fBoxiarc\-detect\fR [\fB\-j\fR|\fB\-\-json\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIFILE\fR> 
 .SH DESCRIPTION
 Detect archive format, or a PNG/JPEG/TIFF image
 .SH OPTIONS
+.TP
+\fB\-j\fR, \fB\-\-json\fR
+Output as JSON (machine\-readable)
 .TP
 \fB\-h\fR, \fB\-\-help\fR
 Print help
@@ -18,4 +21,4 @@ Print version
 <\fIFILE\fR>
 File to detect (use "\-" for stdin)
 .SH VERSION
-v0.4.2
+v0.4.3

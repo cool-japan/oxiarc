@@ -3,11 +3,11 @@
 
 Pure Rust implementation of CCSDS-121.0-B-2 / libaec-compatible AEC (Adaptive Entropy Coding) / SZIP compression.
 
-![Version](https://img.shields.io/badge/version-0.4.2-blue)
+![Version](https://img.shields.io/badge/version-0.4.3-blue)
 ![License](https://img.shields.io/badge/license-Apache--2.0-green)
 ![Status](https://img.shields.io/badge/status-Stable-brightgreen)
 
-**Version 0.4.2** (2026-08-06) — 47 tests passing.
+**Version 0.4.3** (2026-12-31) — 47 tests passing.
 
 **What's new in 0.3.6**:
 
@@ -82,7 +82,7 @@ Add to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-oxiarc-szip = "0.4.2"
+oxiarc-szip = "0.4.3"
 ```
 
 ## API Reference
@@ -237,4 +237,4 @@ AEC/SZIP is specifically optimised for uniformly sampled integer data (e.g., sen
 
 Apache-2.0
 
-Copyright © COOLJAPAN OU (Team Kitasan). Repository: <https://github.com/cool-japan/oxiarc>
+Copyright © COOLJAPAN OU (Team KitaSan). Repository: <https://github.com/cool-japan/oxiarc>

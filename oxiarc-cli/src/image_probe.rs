@@ -91,6 +91,11 @@ pub struct ImageSummary {
     pub colour: String,
     /// Sample precision.
     pub bit_depth: String,
+    /// Bits per sample, for machine-readable output.
+    pub bits: u32,
+    /// Horizontal and vertical resolution in dots per inch, if the image
+    /// states one in physical units.
+    pub dpi: Option<(f64, f64)>,
     /// Compression scheme in force.
     pub compression: String,
     /// Chunk/segment/IFD entries, populated only when `with_chunks` is
@@ -106,6 +111,88 @@ pub struct ImageSummary {
 /// Any structural problem parsing the header — a file `sniff` recognised by
 /// magic but that turns out to be truncated or otherwise malformed past the
 /// first few bytes.
+/// Files store resolutions rounded to their own units (300 dpi is 11811
+/// pixels per metre in PNG, that is 299.9994 dpi); undo that.
+fn rounded_dpi(x: f64, y: f64) -> Option<(f64, f64)> {
+    let round = |value: f64| (value * 100.0).round() / 100.0;
+    let (x, y) = (round(x), round(y));
+    (x > 0.0 && y > 0.0).then_some((x, y))
+}
+
+/// Resolution from a PNG `pHYs` chunk, which has to come before the image
+/// data.
+fn png_dpi(data: &[u8]) -> Option<(f64, f64)> {
+    const METRES_PER_INCH: f64 = 0.0254;
+    let mut pos = 8usize;
+    loop {
+        let header = data.get(pos..pos.checked_add(8)?)?;
+        let len = u32::from_be_bytes([header[0], header[1], header[2], header[3]]) as usize;
+        let body = pos + 8;
+        match &header[4..8] {
+            b"pHYs" => {
+                let field = data.get(body..body.checked_add(9)?)?;
+                let x = u32::from_be_bytes([field[0], field[1], field[2], field[3]]);
+                let y = u32::from_be_bytes([field[4], field[5], field[6], field[7]]);
+                // Unit 1 is the metre; 0 states an aspect ratio only.
+                if field[8] != 1 {
+                    return None;
+                }
+                return rounded_dpi(
+                    f64::from(x) * METRES_PER_INCH,
+                    f64::from(y) * METRES_PER_INCH,
+                );
+            }
+            b"IDAT" | b"IEND" => return None,
+            _ => pos = body.checked_add(len)?.checked_add(4)?,
+        }
+    }
+}
+
+/// Resolution from the JFIF header of a JPEG.
+fn jpeg_dpi(data: &[u8]) -> Option<(f64, f64)> {
+    let mut pos = 2usize; // past SOI
+    loop {
+        let marker = data.get(pos..pos.checked_add(4)?)?;
+        // Only application and comment segments may precede JFIF here.
+        if marker[0] != 0xFF || !matches!(marker[1], 0xE0..=0xEF | 0xFE) {
+            return None;
+        }
+        let len = usize::from(u16::from_be_bytes([marker[2], marker[3]]));
+        let body = data.get(pos + 4..pos.checked_add(2)?.checked_add(len)?)?;
+        if marker[1] == 0xE0 && body.len() >= 12 && body.starts_with(b"JFIF\0") {
+            let x = f64::from(u16::from_be_bytes([body[8], body[9]]));
+            let y = f64::from(u16::from_be_bytes([body[10], body[11]]));
+            return match body[7] {
+                1 => rounded_dpi(x, y),
+                2 => rounded_dpi(x * 2.54, y * 2.54),
+                _ => None,
+            };
+        }
+        pos = pos.checked_add(2)?.checked_add(len)?;
+    }
+}
+
+/// Resolution from the tags of a TIFF.
+fn tiff_dpi(tags: &[(oxiarc_tiff::Tag, oxiarc_tiff::Value)]) -> Option<(f64, f64)> {
+    use oxiarc_tiff::Tag;
+    let number = |wanted: Tag| {
+        tags.iter()
+            .find(|(tag, _)| *tag == wanted)
+            .and_then(|(_, value)| value.as_f64_vec())
+            .and_then(|values| values.first().copied())
+    };
+    let scale = match number(Tag::ResolutionUnit) {
+        None => 1.0, // inches by default
+        Some(2.0) => 1.0,
+        Some(3.0) => 2.54,
+        Some(_) => return None,
+    };
+    rounded_dpi(
+        number(Tag::XResolution)? * scale,
+        number(Tag::YResolution)? * scale,
+    )
+}
+
 pub fn describe(kind: ImageKind, data: &[u8], with_chunks: bool) -> Result<ImageSummary, String> {
     match kind {
         ImageKind::Png => describe_png(data, with_chunks),
@@ -120,6 +207,8 @@ fn describe_png(data: &[u8], with_chunks: bool) -> Result<ImageSummary, String> 
         dimensions: info.size(),
         colour: format!("{:?}", info.color_type),
         bit_depth: format!("{}-bit", info.bit_depth as u8),
+        bits: u32::from(info.bit_depth as u8),
+        dpi: png_dpi(data),
         // PNG's IHDR compression method is fixed at 0 (deflate/zlib) by the
         // spec and validated as such by `Ihdr::parse` — there is nothing
         // else it could be.
@@ -173,6 +262,8 @@ fn describe_jpeg(data: &[u8], with_chunks: bool) -> Result<ImageSummary, String>
             if info.num_components == 1 { "" } else { "s" }
         ),
         bit_depth: format!("{}-bit", info.precision),
+        bits: u32::from(info.precision),
+        dpi: jpeg_dpi(data),
         compression: format!("{:?}/{:?}", info.process, info.entropy),
         chunks: if with_chunks {
             walk_jpeg_segments(data)
@@ -295,10 +386,10 @@ fn read_be_u16(data: &[u8], pos: usize) -> Option<u16> {
 fn describe_tiff(data: &[u8], with_chunks: bool) -> Result<ImageSummary, String> {
     let mut decoder = oxiarc_tiff::Decoder::new(Cursor::new(data)).map_err(|e| e.to_string())?;
     let info = decoder.info().map_err(|e| e.to_string())?.clone();
+    let tags = decoder.all_tags().map_err(|e| e.to_string());
+    let dpi = tags.as_deref().ok().and_then(tiff_dpi);
     let chunks = if with_chunks {
-        decoder
-            .all_tags()
-            .map_err(|e| e.to_string())?
+        tags?
             .into_iter()
             .map(|(tag, value)| SummaryLine {
                 label: format!("{tag:?}"),
@@ -312,6 +403,13 @@ fn describe_tiff(data: &[u8], with_chunks: bool) -> Result<ImageSummary, String>
         dimensions: (info.width, info.height),
         colour: format!("{:?}", info.photometric),
         bit_depth: format!("{:?}-bit", info.bits_per_sample),
+        bits: info
+            .bits_per_sample
+            .iter()
+            .map(|&bits| u32::from(bits))
+            .max()
+            .unwrap_or(0),
+        dpi,
         compression: format!("{:?}", info.compression),
         chunks,
     })
@@ -349,6 +447,40 @@ mod tests {
         assert_eq!(sniff(b"PK\x03\x04"), None); // ZIP local file header
         assert_eq!(sniff(&[]), None);
         assert_eq!(sniff(&[0x00, 0x01]), None);
+    }
+
+    #[test]
+    fn resolutions_are_read_in_every_unit() {
+        let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+        png.extend_from_slice(&9u32.to_be_bytes());
+        png.extend_from_slice(b"pHYs");
+        png.extend_from_slice(&11_811u32.to_be_bytes());
+        png.extend_from_slice(&5_906u32.to_be_bytes());
+        png.push(1);
+        assert_eq!(png_dpi(&png), Some((300.0, 150.01)));
+        let last = png.len() - 1;
+        png[last] = 0;
+        assert_eq!(png_dpi(&png), None, "an aspect ratio is no resolution");
+
+        let jfif = |unit: u8| {
+            let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE0, 0, 16];
+            jpeg.extend_from_slice(b"JFIF\0\x01\x02");
+            jpeg.push(unit);
+            jpeg.extend_from_slice(&[0, 100, 0, 100, 0, 0]);
+            jpeg
+        };
+        assert_eq!(jpeg_dpi(&jfif(0)), None);
+        assert_eq!(jpeg_dpi(&jfif(1)), Some((100.0, 100.0)));
+        assert_eq!(jpeg_dpi(&jfif(2)), Some((254.0, 254.0)));
+
+        use oxiarc_tiff::{Tag, Value};
+        let mut tags = vec![
+            (Tag::XResolution, Value::Double(vec![100.0])),
+            (Tag::YResolution, Value::Double(vec![50.0])),
+        ];
+        assert_eq!(tiff_dpi(&tags), Some((100.0, 50.0)));
+        tags.push((Tag::ResolutionUnit, Value::Short(vec![3])));
+        assert_eq!(tiff_dpi(&tags), Some((254.0, 127.0)));
     }
 
     #[test]

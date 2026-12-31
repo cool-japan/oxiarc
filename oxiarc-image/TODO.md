@@ -1,4 +1,4 @@
-# oxiarc-image - Development Status (v0.4.2, 2026-09-07)
+# oxiarc-image - Development Status (v0.4.3, 2026-12-31)
 
 See the root `TODO.md` section "Phase 8: HTTP Content-Coding, Incremental Inflate, and
 Image Codecs" — track `W2-IMG`. This crate's own status below is the authoritative

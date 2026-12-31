@@ -29,7 +29,7 @@
 //!   push decoder with a real sliding-window ring, a pre-decode output budget
 //!   ([`ZstdStream::with_max_output`]) and a declared-window ceiling
 //!   ([`ZstdStream::with_max_window`]). [`ZstdStreamDecoder`] and (with the
-//!   `async-io` feature) [`async_zstd::AsyncZstdReader`] are thin shells over
+//!   `async-io` feature) `async_zstd::AsyncZstdReader` are thin shells over
 //!   it, so neither reads the whole input nor materialises the whole output.
 //!   [`decompress_into`], [`decompress_with_limit`] and
 //!   [`decompress_multi_frame_with_limit`] are the bomb-safe one-shot helpers.

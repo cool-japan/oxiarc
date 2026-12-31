@@ -152,16 +152,18 @@ fn test_convert_reports_progress_when_verbose() {
         .output()
         .expect("run oxiarc convert --verbose");
     assert!(out.status.success());
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    // Progress is not a result: stdout stays free for one.
+    assert!(out.stdout.is_empty(), "stdout: {:?}", out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stdout.contains("Converting"),
+        stderr.contains("Converting"),
         "expected a 'Converting' banner, got: {}",
-        stdout
+        stderr
     );
     assert!(
-        stdout.contains("hello.txt"),
+        stderr.contains("hello.txt"),
         "verbose output should mention each added entry, got: {}",
-        stdout
+        stderr
     );
 
     let _ = std::fs::remove_dir_all(&wd);

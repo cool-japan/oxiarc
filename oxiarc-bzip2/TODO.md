@@ -1,4 +1,4 @@
-# oxiarc-bzip2 - Development Status (v0.4.2, 2026-08-06)
+# oxiarc-bzip2 - Development Status (v0.4.3, 2026-12-31)
 
 ## Completed Features (COMPLETE)
 

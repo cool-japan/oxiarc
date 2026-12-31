@@ -3,7 +3,8 @@ use clap_mangen::Man;
 use std::io;
 use std::path::{Path, PathBuf};
 
-pub fn cmd_man(cli_cmd: Command, out_dir: Option<PathBuf>) -> io::Result<()> {
+/// Write the man pages and return the directory they went to.
+pub fn cmd_man(cli_cmd: Command, out_dir: Option<PathBuf>) -> io::Result<PathBuf> {
     let out_dir = out_dir.unwrap_or_else(|| PathBuf::from("man"));
     std::fs::create_dir_all(&out_dir)?;
 
@@ -26,8 +27,7 @@ pub fn cmd_man(cli_cmd: Command, out_dir: Option<PathBuf>) -> io::Result<()> {
         write_manpage(&named, &out_dir)?;
     }
 
-    println!("Man pages written to: {}", out_dir.display());
-    Ok(())
+    Ok(out_dir)
 }
 
 fn write_manpage(cmd: &Command, out_dir: &Path) -> io::Result<()> {

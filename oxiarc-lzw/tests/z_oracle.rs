@@ -23,6 +23,14 @@
 //! payload at `max_bits < 12`" as a skip, and asserts byte-identity for
 //! every width the tool actually decodes. Widths 9..=11 remain covered in
 //! the decode direction by the committed fixtures in `tests/z_fixtures.rs`.
+//!
+//! # Two programs named `compress`
+//!
+//! The byte-identical one is that of BSD, which macOS has, too. Linux
+//! distributions have `ncompress`, which puts its CLEAR codes elsewhere, and
+//! whose streams with `-b 9` (version 5.0) neither `gzip` nor `ncompress`
+//! itself can read. With it, only the decode direction is checked, for the
+//! widths 10..=16.
 #![cfg(feature = "z-oracle")]
 
 use std::fs;
@@ -162,6 +170,15 @@ fn reference_compress(bin: &Path, max_bits: u8, input: &Path) -> Option<Vec<u8>>
     run_tool(bin, &["-b", &width, "-c"], input)
 }
 
+/// Whether `bin` is `ncompress`: see the module docs.
+fn is_ncompress(bin: &Path) -> bool {
+    Command::new(bin)
+        .arg("-V")
+        .stdin(Stdio::null())
+        .output()
+        .is_ok_and(|output| String::from_utf8_lossy(&output.stdout).contains("(N)compress"))
+}
+
 /// Run a reference decoder (`gzip -dc` or `uncompress -c`) over `input`.
 fn reference_decompress(bin: &Path, args: &[&str], input: &Path) -> Option<Vec<u8>> {
     run_tool(bin, args, input)
@@ -175,11 +192,17 @@ fn oracle_real_compress_output_decodes_byte_identically() {
     };
     let dir = scratch_dir("decode").expect("scratch dir");
     let raw = dir.join("payload.raw");
+    // `ncompress` fails for a payload that it cannot make smaller.
+    let (narrowest, least) = if is_ncompress(&bin) {
+        (10, 30)
+    } else {
+        (9, 64)
+    };
 
     let mut checked = 0usize;
     for (name, payload) in payloads() {
         fs::write(&raw, &payload).expect("write payload");
-        for max_bits in 9u8..=16 {
+        for max_bits in narrowest..=16u8 {
             let Some(stream) = reference_compress(&bin, max_bits, &raw) else {
                 println!("SKIP: `compress -b {max_bits}` failed for {name}");
                 continue;
@@ -200,7 +223,7 @@ fn oracle_real_compress_output_decodes_byte_identically() {
         }
     }
     let _ = fs::remove_dir_all(&dir);
-    assert!(checked >= 64, "only {checked} reference streams decoded");
+    assert!(checked >= least, "only {checked} reference streams decoded");
     println!("oracle: {checked} real `compress` streams decoded byte-identically");
 }
 
@@ -210,6 +233,10 @@ fn oracle_our_encoder_is_byte_identical_to_compress() {
         println!("SKIP: `compress` is not on PATH");
         return;
     };
+    if is_ncompress(&bin) {
+        println!("SKIP: `compress` is `ncompress`");
+        return;
+    }
     let dir = scratch_dir("encode").expect("scratch dir");
     let raw = dir.join("payload.raw");
 
@@ -320,6 +347,10 @@ fn oracle_block_mode_reset_really_fires_and_matches_the_reference() {
         println!("SKIP: `compress` is not on PATH");
         return;
     };
+    if is_ncompress(&bin) {
+        println!("SKIP: `compress` is `ncompress`");
+        return;
+    }
     const VOCAB_A: [&[u8]; 6] = [
         b"alpha ",
         b"beta ",

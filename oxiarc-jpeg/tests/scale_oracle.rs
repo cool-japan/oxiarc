@@ -20,7 +20,7 @@
 mod oracle_support;
 
 use oracle_support::{
-    Pnm, cjpeg, djpeg, first_difference, libjpeg_version, synthetic, tool_available,
+    Pnm, cjpeg, cjpeg_has, djpeg, first_difference, libjpeg_version, synthetic, tool_available,
 };
 use oxiarc_jpeg::{DecodeOptions, Decoder, Scale};
 
@@ -277,8 +277,8 @@ fn decode_scaled_wide(jpeg: &[u8], scale: Scale) -> (usize, usize, Vec<u16>) {
 /// silently degrade to eight-bit), so this is a true byte-parity check.
 #[test]
 fn twelve_bit_scale_1_2_4_8_is_byte_identical_to_djpeg() {
-    if !oracle_ready() {
-        eprintln!("skipping: cjpeg/djpeg unavailable");
+    if !oracle_ready() || !cjpeg_has("-precision") {
+        eprintln!("skipping: cjpeg/djpeg unavailable, or cjpeg without -precision");
         return;
     }
     let mut compared = 0;

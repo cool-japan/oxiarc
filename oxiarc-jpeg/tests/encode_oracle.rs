@@ -15,7 +15,7 @@
 #[allow(dead_code)]
 mod oracle_support;
 
-use oracle_support::{Pnm, cjpeg, djpeg, first_difference, libjpeg_version, temp_path};
+use oracle_support::{Pnm, cjpeg, cjpeg_has, djpeg, first_difference, libjpeg_version, temp_path};
 use oxiarc_jpeg::{
     ColorSpace, DecodeOptions, Decoder, EncodeOptions, EncodeProcess, Encoder, InputColor,
     MarkerPolicy, QuantTableSource, RestartInterval, Subsampling, TableSet, TablesMode,
@@ -580,8 +580,8 @@ fn count_refinement_scans(data: &[u8]) -> usize {
 /// rather than on the precision, and generate their Huffman tables.
 #[test]
 fn twelve_bit_output_is_byte_identical_to_cjpeg() {
-    if !tools_available() {
-        eprintln!("libjpeg tools absent; skipping");
+    if !tools_available() || !cjpeg_has("-precision") {
+        eprintln!("cjpeg absent or without -precision; skipping");
         return;
     }
     let mut compared = 0usize;
@@ -653,8 +653,8 @@ fn twelve_bit_output_is_byte_identical_to_cjpeg() {
 /// and must round-trip exactly through our own decoder.
 #[test]
 fn lossless_output_is_byte_identical_to_cjpeg() {
-    if !tools_available() {
-        eprintln!("libjpeg tools absent; skipping");
+    if !tools_available() || !cjpeg_has("-lossless") {
+        eprintln!("cjpeg absent or without -lossless; skipping");
         return;
     }
     let mut compared = 0usize;
@@ -1032,8 +1032,8 @@ fn our_jpeg_tables_are_byte_identical_to_libtiffs() {
 /// limit or the fifteen-bit DC difference until this test.
 #[test]
 fn twelve_bit_colour_frames_are_byte_identical_to_cjpeg() {
-    if !tools_available() {
-        eprintln!("libjpeg tools absent; skipping");
+    if !tools_available() || !cjpeg_has("-precision") {
+        eprintln!("cjpeg absent or without -precision; skipping");
         return;
     }
     let mut compared = 0usize;
@@ -1102,6 +1102,7 @@ fn restart_in_progressive_and_lossless_frames_is_byte_identical_to_cjpeg() {
         eprintln!("libjpeg tools absent; skipping");
         return;
     }
+    let has_lossless = cjpeg_has("-lossless");
     let mut compared = 0usize;
     for &(width, height) in &[(17usize, 19usize), (64, 64), (131, 97)] {
         let pixels = source(width, height, 3);
@@ -1155,7 +1156,7 @@ fn restart_in_progressive_and_lossless_frames_is_byte_identical_to_cjpeg() {
             // rejects any interval that is not a whole number of MCU rows
             // ("must be an integer multiple of the number of MCUs in an MCU
             // row"), so only the row spellings can be compared to it.
-            if let RestartInterval::McuRows(rows) = restart {
+            if let (RestartInterval::McuRows(rows), true) = (restart, has_lossless) {
                 let theirs = cjpeg(&["-lossless", "1,0", "-restart", spelling], &source_pnm)
                     .expect("cjpeg -lossless -restart");
                 let options = EncodeOptions {

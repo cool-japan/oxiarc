@@ -1,4 +1,4 @@
-# oxiarc-tiff - Development Status (v0.4.2, 2026-09-08)
+# oxiarc-tiff - Development Status (v0.4.3, 2026-12-31)
 
 Program context: root `TODO.md`, "Phase 8", items **W1-G0** (core),
 **W2-TIFF1** (codecs) and **W2-TIFF2** (completion: `compat`, `rayon`,

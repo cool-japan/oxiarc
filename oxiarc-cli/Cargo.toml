@@ -24,6 +24,14 @@ path = "src/main.rs"
 oxiarc-core.workspace = true
 oxiarc-archive.workspace = true
 oxiarc-lzma.workspace = true
+# Streaming codecs, so that a compressed TAR can be recognised from its first
+# block and limits stop a decompression bomb while it unpacks.
+oxiarc-deflate.workspace = true
+oxiarc-bzip2.workspace = true
+oxiarc-lz4.workspace = true
+oxiarc-zstd.workspace = true
+oxiarc-brotli.workspace = true
+oxiarc-snappy.workspace = true
 # Image-format recognition for `detect`/`info` only (a CLI-layer fallback,
 # never wired into `ArchiveFormat` — see repo-conventions.md §13's cost
 # table). `oxiarc-image` is deliberately not a dependency here: it is a
@@ -45,6 +53,7 @@ owo-colors.workspace = true
 supports-color.workspace = true
 clap_mangen.workspace = true
 rpassword.workspace = true
+jiff.workspace = true
 
 [lints]
 workspace = true

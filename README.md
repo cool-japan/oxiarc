@@ -128,27 +128,29 @@ OxiArc is a comprehensive archive/compression library and CLI tool written in pu
 
 | Crate | Description | Lines | Tests |
 |-------|-------------|-------|-------|
-| `oxiarc-core` | Core primitives: BitStream (LSB + MSB), RingBuffer, CRC-16/32/64 (slicing-by-8), SHA-256, EntryBuilder, Serde | ~7,086 | 203 |
-| `oxiarc-deflate` | DEFLATE (RFC 1951), zlib-faithful encoder, resumable `InflateStream`/`WrappedInflate`, async deflate, GZip (multi-member) | ~23,129 | 456 |
-| `oxiarc-lzhuf` | LZH compression (lh0, lh1, lh4, lh5, lh6, lh7, lhd) with LZSS + Huffman + custom dictionaries | ~9,782 | 269 |
-| `oxiarc-bzip2` | Bzip2 with BWT + MTF + RLE + multi-table Huffman, multi-stream decode, de-randomisation | ~3,303 | 104 |
-| `oxiarc-lz4` | LZ4 block/frame + LZ4-HC with XXHash32, linked (block-dependent) frames, acceleration parameter | ~6,229 | 158 |
-| `oxiarc-zstd` | Zstandard (RFC 8878) with FSE + Huffman + XXHash64, `ZstdStream` push decoder, dictionary support, multi-frame | ~15,031 | 341 |
-| `oxiarc-lzma` | LZMA/LZMA2 with range coding + hash chains + memory pool, reusable `xz::XzDecoder`, multi-block `.xz` writer | ~13,417 | 277 |
-| `oxiarc-archive` | 13 container formats (ZIP, TAR, GZIP, LZH, XZ, 7z, CAB, LZ4, Zstd, Bzip2, Brotli, Snappy, ISO 9660) + async ZIP + archive repair | ~24,395 | 583 |
-| `oxiarc-lzw` | LZW compression (GIF/TIFF/`.Z`, TIFF 6.0 Clear Code, 9-16 bit codes) with MSB/LSB bitstream, streaming encoder/decoder | ~9,638 | 233 |
-| `oxiarc-brotli` | Brotli compression (RFC 7932) with the full Appendix A static dictionary, quality 0-11, shared dictionaries, `dcb` framing, streaming | ~15,232 | 349 |
-| `oxiarc-snappy` | Snappy compression (block + framed format) with CRC32C, memory pool, dictionaries, async I/O | ~4,306 | 132 |
-| `oxiarc-szip` | AEC/SZIP (CCSDS-121.0-B-2): encode/decode/encode_bytes, SzipParams, libaec-interoperable | ~1,902 | 46 |
-| `oxiarc-http` | HTTP `Content-Encoding`/`Accept-Encoding`: gzip/deflate/br/zstd/compress/dcb/dcz, negotiation, bounded decode limits | ~9,094 | 310 |
-| `oxiarc-png` | PNG (ISO/IEC 15948) decoder/encoder: every colour type/depth, Adam7, APNG, `CgBI`, `png`-0.18-shaped compat | ~15,144 | 303 |
-| `oxiarc-jpeg` | JPEG (ITU-T T.81) decoder/encoder: baseline/progressive/lossless/arithmetic, scaled decode, compat facades | ~28,077 | 591 |
-| `oxiarc-tiff` | TIFF 6.0 + BigTIFF decoder/encoder: LZW/Deflate/ZSTD/LZMA/JPEG/PackBits/CCITT, `rayon`, `tiff`-0.11-shaped compat | ~26,601 | 535 |
+| `oxiarc-core` | Core primitives: BitStream (LSB + MSB), RingBuffer, CRC-16/32/64 (slicing-by-8), SHA-256, EntryBuilder, Serde | ~6,853 | 205 |
+| `oxiarc-deflate` | DEFLATE (RFC 1951), zlib-faithful encoder, resumable `InflateStream`/`WrappedInflate`, async deflate, GZip (multi-member) | ~22,516 | 456 |
+| `oxiarc-lzhuf` | LZH compression (lh0, lh1, lh4, lh5, lh6, lh7, lhd) with LZSS + Huffman + custom dictionaries | ~9,370 | 269 |
+| `oxiarc-bzip2` | Bzip2 with BWT + MTF + RLE + multi-table Huffman, multi-stream decode, de-randomisation | ~2,823 | 104 |
+| `oxiarc-lz4` | LZ4 block/frame + LZ4-HC with XXHash32, linked (block-dependent) frames, acceleration parameter | ~6,144 | 161 |
+| `oxiarc-zstd` | Zstandard (RFC 8878) with FSE + Huffman + XXHash64, `ZstdStream` push decoder, dictionary support, multi-frame | ~14,363 | 341 |
+| `oxiarc-lzma` | LZMA/LZMA2 with range coding + hash chains + memory pool, reusable `xz::XzDecoder`, multi-block `.xz` writer | ~13,172 | 277 |
+| `oxiarc-archive` | 13 container formats (ZIP, TAR, GZIP, LZH, XZ, 7z, CAB, LZ4, Zstd, Bzip2, Brotli, Snappy, ISO 9660) + async ZIP + archive repair | ~25,918 | 596 |
+| `oxiarc-lzw` | LZW compression (GIF/TIFF/`.Z`, TIFF 6.0 Clear Code, 9-16 bit codes) with MSB/LSB bitstream, streaming encoder/decoder | ~9,094 | 233 |
+| `oxiarc-brotli` | Brotli compression (RFC 7932) with the full Appendix A static dictionary, quality 0-11, shared dictionaries, `dcb` framing, streaming | ~15,230 | 349 |
+| `oxiarc-snappy` | Snappy compression (block + framed format) with CRC32C, memory pool, dictionaries, async I/O | ~4,281 | 132 |
+| `oxiarc-szip` | AEC/SZIP (CCSDS-121.0-B-2): encode/decode/encode_bytes, SzipParams, libaec-interoperable | ~1,859 | 46 |
+| `oxiarc-http` | HTTP `Content-Encoding`/`Accept-Encoding`: gzip/deflate/br/zstd/compress/dcb/dcz, negotiation, bounded decode limits | ~9,134 | 310 |
+| `oxiarc-png` | PNG (ISO/IEC 15948) decoder/encoder: every colour type/depth, Adam7, APNG, `CgBI`, `png`-0.18-shaped compat | ~14,881 | 303 |
+| `oxiarc-jpeg` | JPEG (ITU-T T.81) decoder/encoder: baseline/progressive/lossless/arithmetic, scaled decode, compat facades | ~27,601 | 591 |
+| `oxiarc-tiff` | TIFF 6.0 + BigTIFF decoder/encoder: LZW/Deflate/ZSTD/LZMA/JPEG/PackBits/CCITT, `rayon`, `tiff`-0.11-shaped compat | ~26,197 | 535 |
 | `oxiarc-image` | Thin `image`-0.25-crate-shaped facade over PNG/JPEG/TIFF (`DynamicImage`, `ImageReader`, no image processing) | ~4,301 | 145 |
-| `oxiarc-cli` | CLI tool with progress bars, filters, JSON output, dry-run mode, enforced `--memory-limit`, PNG/JPEG/TIFF detect/info, man pages | ~7,844 | 124 |
-| **Total** | **Pure Rust archive/compression library** | **227,104 code lines workspace-wide (716 Rust files incl. `fuzz/` and `formal/`)** | **5,159** |
+| `oxiarc-cli` | CLI tool with progress bars, filters, JSON output, dry-run mode, `cat`/`put`/`exec` for single entries, enforced `--limit`s, `--reproducible`, PNG/JPEG/TIFF detect/info, man pages | ~11,224 | 196 |
+| **Total** | **Pure Rust archive/compression library** | **241,707 code lines workspace-wide (797 Rust files incl. `fuzz/`, `formal/` and `shims/`)** | **5,336** |
 
-Lines are tokei `Code`-column Rust lines (the per-crate column is `src` + `tests` + `examples`; the Total row is measured on the workspace root, so it also covers `fuzz/` and `formal/`, which sit outside `--workspace`). The Tests column is nextest (all-features, per-crate); the workspace additionally has 346 doctests (not attributed per crate), for **5,505 tests total**. Measured 2026-09-12.
+Six more crates belong to the workspace, but are not on crates.io: `oxiarc-flate2-compat`, `oxiarc-miniz-compat`, `oxiarc-snap-compat`, `oxiarc-lz4flex-compat`, `oxiarc-zip-compat` and `oxiarc-tar-compat` have the APIs of `flate2`, `miniz_oxide`, `snap`, `lz4_flex`, `zip` and `tar`. The packages in [`shims/`](shims) carry the original names, for use with `[patch.crates-io]`. The totals include them (87 tests).
+
+Lines are tokei `Code`-column Rust lines (the per-crate column is `src` + `tests` + `examples`; the Total row is measured on the workspace root, so it also covers `fuzz/`, `formal/` and `shims/`, which sit outside `--workspace`). The Tests column is nextest (all-features, per-crate); the workspace additionally has 365 doctests (not attributed per crate), for **5,701 tests total**. Measured 2026-12-31.
 
 ## Installation
 
@@ -156,6 +158,12 @@ Lines are tokei `Code`-column Rust lines (the per-crate column is `src` + `tests
 
 ```bash
 cargo install oxiarc-cli
+```
+
+### Install with Homebrew
+
+```bash
+brew install cool-japan/tap/oxiarc
 ```
 
 ### Build from source
@@ -171,15 +179,15 @@ cargo install --path oxiarc-cli
 
 ```toml
 [dependencies]
-oxiarc-archive = "0.4.2"  # For archive format support
-oxiarc-deflate = "0.4.2"  # For DEFLATE compression
-oxiarc-lzma = "0.4.2"     # For LZMA/LZMA2 compression
-oxiarc-bzip2 = "0.4.2"    # For Bzip2 compression
-oxiarc-lz4 = "0.4.2"      # For LZ4 compression
-oxiarc-zstd = "0.4.2"     # For Zstandard compression
-oxiarc-brotli = "0.4.2"   # For Brotli compression
-oxiarc-snappy = "0.4.2"   # For Snappy compression
-oxiarc-szip = "0.4.2"      # For AEC/SZIP (CCSDS-121.0-B-2) compression
+oxiarc-archive = "0.4.3"  # For archive format support
+oxiarc-deflate = "0.4.3"  # For DEFLATE compression
+oxiarc-lzma = "0.4.3"     # For LZMA/LZMA2 compression
+oxiarc-bzip2 = "0.4.3"    # For Bzip2 compression
+oxiarc-lz4 = "0.4.3"      # For LZ4 compression
+oxiarc-zstd = "0.4.3"     # For Zstandard compression
+oxiarc-brotli = "0.4.3"   # For Brotli compression
+oxiarc-snappy = "0.4.3"   # For Snappy compression
+oxiarc-szip = "0.4.3"      # For AEC/SZIP (CCSDS-121.0-B-2) compression
 ```
 
 ## Quick Start
@@ -469,27 +477,27 @@ oxiarc info image.png        # dimensions, colour type, bit depth, compression,
 
 | Crate           | Status  | Public API | Tests Passing |
 |-----------------|---------|------------|---------------|
-| oxiarc-core     | Stable  | 306        | 200           |
-| oxiarc-deflate  | Stable  | 294        | 455           |
+| oxiarc-core     | Stable  | 308        | 205           |
+| oxiarc-deflate  | Stable  | 294        | 456           |
 | oxiarc-lzhuf    | Stable  | 138        | 269           |
 | oxiarc-bzip2    | Stable  | 46         | 104           |
-| oxiarc-lz4      | Stable  | 133        | 158           |
+| oxiarc-lz4      | Stable  | 150        | 161           |
 | oxiarc-zstd     | Stable  | 197        | 341           |
-| oxiarc-lzma     | Stable  | 290        | 277           |
-| oxiarc-archive  | Stable  | 474        | 583           |
+| oxiarc-lzma     | Stable  | 291        | 277           |
+| oxiarc-archive  | Stable  | 518        | 596           |
 | oxiarc-lzw      | Stable  | 104        | 233           |
 | oxiarc-brotli   | Stable  | 195        | 349           |
-| oxiarc-snappy   | Stable  | 48         | 132           |
+| oxiarc-snappy   | Stable  | 51         | 132           |
 | oxiarc-szip     | Stable  | 29         | 46            |
 | oxiarc-http     | Stable  | 99         | 310           |
 | oxiarc-png      | Stable  | 505        | 303           |
 | oxiarc-jpeg     | Stable  | 244        | 591           |
 | oxiarc-tiff     | Stable  | 654        | 535           |
 | oxiarc-image    | Stable  | 143        | 145           |
-| oxiarc-cli      | Stable  | 71         | 124           |
-| **Total**       |         | **3,969**  | **5,155**     |
+| oxiarc-cli      | Stable  | 207        | 196           |
+| **Total**       |         | **4,173**  | **5,249**     |
 
-Test counts measured 2026-09-12 (nextest, all features, per-crate, 0 failed, 0 skipped; the workspace additionally has 346 doctests not attributed per crate, for **5,505 tests total**). Public-API item counts are a `rg '^\s*pub (fn|struct|enum|trait|const|static|type|mod)'` sweep over each crate's `src/`, measured 2026-09-08 and still current (no `src/` item was added, removed or renamed by any commit since) — a coarser proxy than a rustdoc item count, and not directly comparable to any pre-0.4.2 snapshot that used a different methodology, but current and consistent across all 18 crates. All crates are feature-complete and, as of the 2026-07-13 production-hardening campaign, validated against the reference implementation of every format in both directions (the five new 0.4.2 crates — `oxiarc-http`, `oxiarc-png`, `oxiarc-jpeg`, `oxiarc-tiff`, `oxiarc-image` — each carry their own live reference-oracle suite from day one; see the table below). Ahead of a 1.0 release, 18+ public format/method/status/error enums (`FlushMode`, `CompressStatus`/`DecompressStatus`, `CompressionMethod`, `EntryType`, `ArchiveFormat`, zstd `BlockType`/`LiteralsBlockType`, `Lz4Level`, `ContentCoding`, `UnsupportedReason`, `ColorSpace`, `ImageFormat`, `DynamicImage`, the codec error enums, and more) are marked `#[non_exhaustive]` for forward-compatible matching.
+Test counts measured 2026-12-31 (nextest, all features, per-crate, 0 failed, 0 skipped). With the 87 tests of the six crates that are not on crates.io and 365 doctests, the workspace has **5,701 tests in total**. Public-API item counts are a `rg '^\s*pub (fn|struct|enum|trait|const|static|type|mod)'` sweep over each crate's `src/`, measured 2026-12-31 — a coarser proxy than a rustdoc item count, and not directly comparable to any pre-0.4.2 snapshot that used a different methodology, but current and consistent across all 18 crates. All crates are feature-complete and, as of the 2026-07-13 production-hardening campaign, validated against the reference implementation of every format in both directions (the five new 0.4.2 crates — `oxiarc-http`, `oxiarc-png`, `oxiarc-jpeg`, `oxiarc-tiff`, `oxiarc-image` — each carry their own live reference-oracle suite from day one; see the table below). Ahead of a 1.0 release, 18+ public format/method/status/error enums (`FlushMode`, `CompressStatus`/`DecompressStatus`, `CompressionMethod`, `EntryType`, `ArchiveFormat`, zstd `BlockType`/`LiteralsBlockType`, `Lz4Level`, `ContentCoding`, `UnsupportedReason`, `ColorSpace`, `ImageFormat`, `DynamicImage`, the codec error enums, and more) are marked `#[non_exhaustive]` for forward-compatible matching.
 Streaming compression/decompression support in `oxiarc-deflate`:
 - `GzipStreamEncoder`/`GzipStreamDecoder` with configurable block sizes
 - `ZlibStreamEncoder`/`ZlibStreamDecoder` with flush modes
@@ -1033,7 +1041,7 @@ fn detect_format() -> oxiarc_core::error::Result<()> {
 # Build all crates
 cargo build --release
 
-# Run all tests (5,155 via nextest + 346 doctests = 5,501)
+# Run all tests (5,336 via nextest + 365 doctests = 5,701)
 cargo nextest run --workspace --all-features
 cargo test --doc --workspace --all-features
 
@@ -1204,7 +1212,7 @@ When adding new formats or algorithms:
 
 ## Sponsorship
 
-OxiARC is developed and maintained by **COOLJAPAN OU (Team Kitasan)**.
+OxiARC is developed and maintained by **COOLJAPAN OU (Team KitaSan)**.
 
 If you find OxiARC useful, please consider sponsoring the project to support continued development of the Pure Rust ecosystem.
 

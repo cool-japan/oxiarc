@@ -16,6 +16,7 @@ use std::process::Command;
 
 /// Python driver: writes the fixture matrix and re-reads our output.
 pub const PY_DRIVER: &str = r#"
+import io
 import os
 import sys
 
@@ -92,8 +93,9 @@ def cases():
     out.append(("bilevel_minisblack", bilevel, bilevel.astype(np.uint8),
                 dict(photometric="minisblack")))
 
-    # Codecs an independent writer can produce without `imagecodecs`:
-    # zlib (Compression 8), lzma (34925) and zstd (50000), plus the
+    # Codecs an independent writer can produce: zlib (Compression 8) and
+    # lzma (34925), which `tifffile` takes from the standard library, and
+    # zstd (50000), which it may lack (see `zstd_writer`), plus the
     # horizontal predictor, which no uncompressed writer emits.
     out.append(("gray8_zlib", gray8, gray8,
                 dict(photometric="minisblack", compression="zlib", rowsperstrip=5)))
@@ -174,12 +176,51 @@ def check_multipage(dirpath):
     print("FAIL " + "; ".join(failures) if failures else "OK")
 
 
+def tifffile_has_zstd():
+    """`tifffile` needs `imagecodecs` (or a recent Python) for zstd."""
+    try:
+        tifffile.TIFF.COMPRESSORS[50000]
+    except KeyError:
+        return False
+    return True
+
+
+def pillow_has_zstd():
+    """Whether Pillow's libtiff can write a zstd page of its own."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return False
+    try:
+        Image.new("L", (4, 4)).save(io.BytesIO(), format="TIFF", compression="zstd")
+    except (OSError, KeyError, ValueError, RuntimeError):
+        return False
+    return True
+
+
+def zstd_writer():
+    if tifffile_has_zstd():
+        return "tifffile"
+    return "pillow" if pillow_has_zstd() else None
+
+
 def write_fixtures(dirpath):
     manifest = []
+    zstd = zstd_writer()
     for name, arr, expected, kwargs in cases():
         path = os.path.join(dirpath, name + ".tif")
         compression = kwargs.pop("compression", None)
-        tifffile.imwrite(path, arr, compression=compression, **kwargs)
+        if compression == "zstd" and zstd is None:
+            print(f"skipping {name}: no zstd-capable TIFF writer", file=sys.stderr)
+            continue
+        if compression == "zstd" and zstd == "pillow":
+            from PIL import Image
+            print(f"{name}: written by Pillow", file=sys.stderr)
+            Image.fromarray(arr).save(
+                path, compression="zstd", tiffinfo={278: kwargs["rowsperstrip"]}
+            )
+        else:
+            tifffile.imwrite(path, arr, compression=compression, **kwargs)
         with open(os.path.join(dirpath, name + ".raw"), "wb") as fh:
             fh.write(np.ascontiguousarray(expected).tobytes())
         height = expected.shape[0]
@@ -225,6 +266,8 @@ if __name__ == "__main__":
         write_multipage(target)
     elif mode == "checkmulti":
         check_multipage(target)
+    elif mode == "zstdtool":
+        print(zstd_writer() or "none")
     else:
         raise SystemExit("unknown mode " + mode)
 "#;
@@ -302,6 +345,8 @@ pub fn run_driver(python: &Path, driver: &Path, mode: &str, dir: &Path) -> Strin
         "driver {mode} failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+    // The driver notes on stderr which fixtures it skipped or re-routed.
+    eprint!("{}", String::from_utf8_lossy(&output.stderr));
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 

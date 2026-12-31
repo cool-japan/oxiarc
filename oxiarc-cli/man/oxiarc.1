@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH oxiarc 1  "oxiarc 0.4.2" 
+.TH oxiarc 1  "oxiarc 0.4.3" 
 .SH NAME
 oxiarc \- The Oxidized Archiver \- Pure Rust archive utility
 .SH SYNOPSIS
@@ -9,37 +9,34 @@ oxiarc \- The Oxidized Archiver \- Pure Rust archive utility
 .PP
 OxiArc is a Pure Rust implementation of common archive formats.
 Supported formats: ZIP, GZIP, TAR, LZH, XZ, 7z, LZ4, Zstd, Bzip2, Brotli, Snappy
+A compressed TAR (.tar.gz, .tgz, .tar.zst, ...) is treated as one archive.
 The detect and info subcommands additionally recognise PNG, JPEG and TIFF images by magic.
 .PP
 Examples:
   oxiarc list archive.zip
-  oxiarc list archive.7z
-  oxiarc list \-\-json \-\-tree archive.zip
-  oxiarc extract archive.zip
-  oxiarc extract archive.7z
-  oxiarc extract data.xz
-  oxiarc extract data.lz4
-  oxiarc extract data.zst
-  oxiarc extract data.bz2
-  oxiarc extract data.br
-  oxiarc extract data.sz
+  oxiarc list \-\-json \-\-sort none book.epub
+  oxiarc extract archive.zip \-o dir
+  oxiarc extract backup.tar.gz
+  oxiarc extract \-\-outer\-only backup.tar.gz
   oxiarc extract \-\-password secret \-\-lenient archive.zip
-  oxiarc extract \-\-memory\-limit 512M archive.zip
+  oxiarc extract \-\-strict\-limits upload.zip \-o dir
+  cat data.xz | oxiarc extract \- > data.txt
   oxiarc create archive.zip file1.txt file2.txt
-  oxiarc create data.xz file.txt
-  oxiarc create data.lz4 file.txt
-  oxiarc create data.bz2 file.txt
-  oxiarc create data.br file.txt
-  oxiarc create data.sz file.txt
+  oxiarc create backup.tar.zst dir/ \-\-exclude .DS_Store
+  oxiarc create \-\-reproducible book.epub book/
   oxiarc add archive.zip newfile.txt
-  oxiarc add archive.tar dir/
-  oxiarc convert archive.lzh output.zip
   oxiarc convert archive.7z output.zip
+  oxiarc cat invoices.zip \*(Aqinv\-*.xml\*(Aq
+  generate\-report | oxiarc put archive.zip reports/today.txt
+  oxiarc exec invoices.zip \-I \*(Aq*.xml\*(Aq \-\- xmllint \-\-noout \-
+  oxiarc exec \-i book.epub \-I \*(Aq*.opf\*(Aq \-\- sed \*(Aqs/draft/final/\*(Aq
   oxiarc test archive.lzh
-  oxiarc info archive.7z
+  oxiarc info \-\-json image.png
   oxiarc detect photo.jpg
-  oxiarc info image.png
   oxiarc man ./man
+.PP
+Patterns: a name is first compared as it is, and only if no entry has that
+name is it read as a glob. In a glob, * and ? also match /.
 .SH OPTIONS
 .TP
 \fB\-\-color\fR \fI<COLOR>\fR [default: auto]
@@ -73,6 +70,15 @@ List contents of an archive
 oxiarc\-extract(1)
 Extract files from an archive
 .TP
+oxiarc\-cat(1)
+Write the content of entries to stdout
+.TP
+oxiarc\-put(1)
+Store stdin or a file in an archive under a given name
+.TP
+oxiarc\-exec(1)
+Run a command on the content of each file in an archive
+.TP
 oxiarc\-test(1)
 Test archive integrity
 .TP
@@ -80,7 +86,7 @@ oxiarc\-create(1)
 Create a new archive
 .TP
 oxiarc\-add(1)
-Add files to an existing archive (ZIP, TAR, LZH)
+Add files to an existing archive (ZIP, TAR, LZH, compressed TAR)
 .TP
 oxiarc\-info(1)
 Show information about an archive, or a PNG/JPEG/TIFF image
@@ -96,7 +102,15 @@ Generate man pages for all subcommands
 .TP
 oxiarc\-help(1)
 Print this message or the help of the given subcommand(s)
+.SH EXTRA
+Exit codes:
+  0  success (also when the reader of a pipe closes it early)
+  1  the input could not be processed, or nothing matched
+  2  wrong usage, or a wrong or missing password
+  3  the archive did not pass (test)
+  4  input/output error, such as a missing file
+exec passes on the highest exit code of the commands it ran.
 .SH VERSION
-v0.4.2
+v0.4.3
 .SH AUTHORS
 COOLJAPAN OU (Team KitaSan)

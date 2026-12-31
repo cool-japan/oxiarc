@@ -942,10 +942,11 @@ fn pillow_and_tifffile_read_every_codec_we_write() {
         .collect();
 
     // (label, reader, spec, pixels, channels, white_is_zero)
-    // `tifffile` decodes zlib, lzma and zstd from the Python standard library;
+    // `tifffile` decodes zlib and lzma from the Python standard library;
     // Pillow goes through libtiff, which is what covers LZW, PackBits and the
-    // fax codes. Between them every codec this crate writes is read back by an
-    // independent implementation.
+    // fax codes. zstd goes to whichever of the two has it (`tifffile` needs
+    // `imagecodecs`). Between them every codec this crate writes is read back
+    // by an independent implementation.
     /// One page to write and hand to an independent reader:
     /// label, reader, spec, pixels, channels, whether white is bit zero.
     type ReaderCase<'a> = (&'a str, &'a str, ImageSpec, &'a Vec<u8>, usize, bool);
@@ -1018,10 +1019,16 @@ fn pillow_and_tifffile_read_every_codec_we_write() {
             false,
         ));
     }
-    if cfg!(feature = "zstd") {
+    // The driver answers from a page the tool writes itself, so a failure to
+    // read *our* page is still a failure.
+    let zstd_reader = run_driver(&python, &write_driver(&dir), "zstdtool", &dir);
+    if cfg!(feature = "zstd") && zstd_reader == "none" {
+        eprintln!("skipping zstd: neither tifffile nor Pillow supports it here");
+    } else if cfg!(feature = "zstd") {
+        eprintln!("zstd is read back by {zstd_reader}");
         cases.push((
             "zstd",
-            "tifffile",
+            zstd_reader.as_str(),
             ImageSpec::new(width, height, ColorType::Gray(8))
                 .with_compression(Compression::Zstd { level: 5 })
                 .with_layout(Layout::Strips { rows_per_strip: 6 }),

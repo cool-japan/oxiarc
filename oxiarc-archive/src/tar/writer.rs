@@ -462,6 +462,25 @@ impl<W: Write> TarWriter<W> {
         Ok(())
     }
 
+    /// Append whole 512-byte blocks verbatim, as produced by
+    /// [`TarReader::copy_raw`](super::TarReader::copy_raw).
+    ///
+    /// # Errors
+    ///
+    /// [`OxiArcError::InvalidHeader`] when the length is not a multiple of
+    /// the block size, which would misalign everything after it.
+    pub fn add_raw_blocks(&mut self, blocks: &[u8]) -> Result<()> {
+        if blocks.len() % BLOCK_SIZE != 0 {
+            return Err(OxiArcError::invalid_header(format!(
+                "{} bytes are not a whole number of TAR blocks",
+                blocks.len()
+            )));
+        }
+        self.entry_index += 1;
+        self.writer_mut()?.write_all(blocks)?;
+        Ok(())
+    }
+
     /// Write data blocks.
     fn write_data(&mut self, data: &[u8]) -> Result<()> {
         self.writer_mut()?.write_all(data)?;

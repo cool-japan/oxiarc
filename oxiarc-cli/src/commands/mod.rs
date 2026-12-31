@@ -3,24 +3,17 @@
 use clap::ValueEnum;
 
 pub mod add;
+pub mod cat;
 pub mod convert;
 pub mod create;
 pub mod detect;
+pub mod exec;
 pub mod extract;
 pub mod info;
 pub mod list;
 pub mod man;
+pub mod put;
 pub mod test;
-
-pub use add::cmd_add;
-pub use convert::cmd_convert;
-pub use create::{CompressionLevel, OutputFormat, cmd_create};
-pub use detect::cmd_detect;
-pub use extract::cmd_extract;
-pub use info::cmd_info;
-pub use list::cmd_list;
-pub use man::cmd_man;
-pub use test::cmd_test;
 
 /// Sort order for list command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
@@ -34,4 +27,6 @@ pub enum SortBy {
     Date,
     /// Sort by compression ratio (compressed_size / original_size)
     Ratio,
+    /// Keep the order of the archive
+    None,
 }

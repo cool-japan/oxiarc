@@ -1,4 +1,4 @@
-# oxiarc-http - Development Status (v0.4.2, 2026-09-08)
+# oxiarc-http - Development Status (v0.4.3, 2026-12-31)
 
 Part of the root `TODO.md` "Phase 8: HTTP Content-Coding, Incremental
 Inflate, and Image Codecs" program — tracks **W1-H0** (headers, negotiation,

@@ -50,12 +50,14 @@ pub struct ZipWriter<W: Write> {
     /// than `into_inner` takes `&self`/`&mut self` and `into_inner` consumes
     /// `self` by value, so the type system rules out any further call on the
     /// same `ZipWriter` afterward.
-    writer: Option<W>,
-    entries: Vec<CentralDirEntry>,
-    offset: u64,
-    compression: ZipCompressionLevel,
+    pub(super) writer: Option<W>,
+    pub(super) entries: Vec<CentralDirEntry>,
+    pub(super) offset: u64,
+    pub(super) compression: ZipCompressionLevel,
+    /// Archive comment written by `finish`.
+    pub(super) comment: Vec<u8>,
     finished: bool,
-    progress: Option<ProgressHandle>,
+    pub(super) progress: Option<ProgressHandle>,
 }
 
 impl<W: Write> ZipWriter<W> {
@@ -66,6 +68,7 @@ impl<W: Write> ZipWriter<W> {
             entries: Vec::new(),
             offset: 0,
             compression: ZipCompressionLevel::default(),
+            comment: Vec::new(),
             finished: false,
             progress: None,
         }
@@ -92,7 +95,7 @@ impl<W: Write> ZipWriter<W> {
     /// call site propagates with a plain `?` instead of adding a new
     /// `.expect()`.
     #[inline]
-    fn writer_mut(&mut self) -> Result<&mut W> {
+    pub(super) fn writer_mut(&mut self) -> Result<&mut W> {
         self.writer.as_mut().ok_or_else(Self::writer_taken_error)
     }
 
@@ -130,6 +133,43 @@ impl<W: Write> ZipWriter<W> {
         data: &[u8],
         compression: ZipCompressionLevel,
     ) -> Result<()> {
+        self.add_file_with_attributes(name, data, compression, None, None)
+    }
+
+    /// Add a file with specific compression and explicit metadata.
+    ///
+    /// * `dos_date_time` — the MS-DOS `(time, date)` pair for the local and
+    ///   central headers; `None` uses the current time.
+    /// * `unix_mode` — Unix permission bits (e.g. `0o755`) stored in the
+    ///   high half of the external attributes; `None` uses `0o644`. File
+    ///   type bits other than a regular file are replaced by `S_IFREG`.
+    ///
+    /// As with [`ZipWriter::add_file_with_options`], deflate falls back to
+    /// Stored when compressing would not shrink the data.
+    ///
+    /// ```
+    /// use oxiarc_archive::zip::{ZipCompressionLevel, ZipReader, ZipWriter};
+    /// use std::io::Cursor;
+    ///
+    /// let mut w = ZipWriter::new(Cursor::new(Vec::new()));
+    /// // 2024-01-02 03:04:06 in DOS format.
+    /// let time = (3 << 11) | (4 << 5) | (6 / 2);
+    /// let date = ((2024 - 1980) << 9) | (1 << 5) | 2;
+    /// w.add_file_with_attributes("bin/tool", b"#!/bin/sh\n", ZipCompressionLevel::Store,
+    ///     Some((time, date)), Some(0o755))?;
+    /// let bytes = w.into_inner()?.into_inner();
+    /// let r = ZipReader::new(Cursor::new(bytes))?;
+    /// assert_eq!(r.entries()[0].name, "bin/tool");
+    /// # Ok::<(), oxiarc_core::error::OxiArcError>(())
+    /// ```
+    pub fn add_file_with_attributes(
+        &mut self,
+        name: &str,
+        data: &[u8],
+        compression: ZipCompressionLevel,
+        dos_date_time: Option<(u16, u16)>,
+        unix_mode: Option<u32>,
+    ) -> Result<()> {
         // Progress: notify about entry start
         let file_index = self.entries.len() as u64;
         if let Some(ref handle) = self.progress {
@@ -138,8 +178,9 @@ impl<W: Write> ZipWriter<W> {
 
         let crc32 = Crc32::compute(data);
 
-        // Get current time for DOS format
-        let (mtime, mdate) = Self::current_dos_time();
+        // Explicit DOS time, or the current time.
+        let (mtime, mdate) = dos_date_time.unwrap_or_else(Self::current_dos_time);
+        let external_attr = (0o100000 | (unix_mode.unwrap_or(0o644) & 0o7777)) << 16;
 
         // Compress data
         let (compressed_data, method): (Vec<u8>, u16) = match compression {
@@ -267,12 +308,12 @@ impl<W: Write> ZipWriter<W> {
             crc32,
             compressed_size,
             uncompressed_size,
-            filename: name.to_string(),
+            filename: name.as_bytes().to_vec(),
             extra: Vec::new(),
-            comment: String::new(),
+            comment: Vec::new(),
             disk_start: 0,
             internal_attr: 0,
-            external_attr: 0o100644 << 16, // Regular file, rw-r--r--
+            external_attr, // Regular file + permission bits
             local_header_offset,
         });
 
@@ -411,9 +452,9 @@ impl<W: Write> ZipWriter<W> {
             crc32,
             compressed_size,
             uncompressed_size,
-            filename: name.to_string(),
+            filename: name.as_bytes().to_vec(),
             extra: Vec::new(),
-            comment: String::new(),
+            comment: Vec::new(),
             disk_start: 0,
             internal_attr: 0,
             external_attr: 0o100644 << 16,
@@ -631,9 +672,9 @@ impl<W: Write> ZipWriter<W> {
             crc32,
             compressed_size: encrypted_payload_size,
             uncompressed_size,
-            filename: name.to_string(),
+            filename: name.as_bytes().to_vec(),
             extra: aes_extra_bytes, // Include AES extra in central directory
-            comment: String::new(),
+            comment: Vec::new(),
             disk_start: 0,
             internal_attr: 0,
             external_attr: 0o100644 << 16,
@@ -834,9 +875,9 @@ impl<W: Write> ZipWriter<W> {
             crc32,
             compressed_size: total_encrypted_size,
             uncompressed_size,
-            filename: name.to_string(),
+            filename: name.as_bytes().to_vec(),
             extra: Vec::new(),
-            comment: String::new(),
+            comment: Vec::new(),
             disk_start: 0,
             internal_attr: 0,
             external_attr: 0o100644 << 16,
@@ -972,9 +1013,9 @@ impl<W: Write> ZipWriter<W> {
             crc32,
             compressed_size,
             uncompressed_size,
-            filename: name.to_string(),
+            filename: name.as_bytes().to_vec(),
             extra: Vec::new(),
-            comment: String::new(),
+            comment: Vec::new(),
             disk_start: 0,
             internal_attr: 0,
             external_attr: 0o100644 << 16,
@@ -1032,9 +1073,9 @@ impl<W: Write> ZipWriter<W> {
             crc32: 0,
             compressed_size: 0,
             uncompressed_size: 0,
-            filename: dir_name,
+            filename: dir_name.into_bytes(),
             extra: Vec::new(),
-            comment: String::new(),
+            comment: Vec::new(),
             disk_start: 0,
             internal_attr: 0,
             external_attr: 0o40755 << 16, // Directory, rwxr-xr-x
@@ -1153,8 +1194,11 @@ impl<W: Write> ZipWriter<W> {
         // Offset of central directory
         self.writer_mut()?
             .write_all(&central_dir_offset_32.to_le_bytes())?;
-        // Comment length
-        self.writer_mut()?.write_all(&0u16.to_le_bytes())?;
+        // Comment (`set_comment` keeps it within the 16-bit length)
+        let comment = std::mem::take(&mut self.comment);
+        self.writer_mut()?
+            .write_all(&(comment.len() as u16).to_le_bytes())?;
+        self.writer_mut()?.write_all(&comment)?;
 
         self.writer_mut()?.flush()?;
         self.finished = true;
@@ -1201,7 +1245,7 @@ impl<W: Write> ZipWriter<W> {
     }
 
     /// Get current time in DOS format.
-    fn current_dos_time() -> (u16, u16) {
+    pub(super) fn current_dos_time() -> (u16, u16) {
         Self::dos_time_from_systime(SystemTime::now())
     }
 }

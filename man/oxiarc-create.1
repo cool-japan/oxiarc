@@ -1,16 +1,16 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH oxiarc-create 1  "oxiarc-create 0.4.2" 
+.TH oxiarc-create 1  "oxiarc-create 0.4.3" 
 .SH NAME
 oxiarc\-create \- Create a new archive
 .SH SYNOPSIS
-\fBoxiarc\-create\fR [\fB\-f\fR|\fB\-\-format\fR] [\fB\-l\fR|\fB\-\-compression\fR] [\fB\-\-compress\-threshold\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-n\fR|\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> [\fIFILES\fR] 
+\fBoxiarc\-create\fR [\fB\-f\fR|\fB\-\-format\fR] [\fB\-l\fR|\fB\-\-compression\fR] [\fB\-\-compress\-threshold\fR] [\fB\-X\fR|\fB\-\-exclude\fR] [\fB\-\-files\-from\fR] [\fB\-0\fR|\fB\-\-null\fR] [\fB\-C\fR|\fB\-\-directory\fR] [\fB\-\-prefix\fR] [\fB\-\-reproducible\fR] [\fB\-v\fR|\fB\-\-verbose\fR] [\fB\-n\fR|\fB\-\-dry\-run\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] <\fIARCHIVE\fR> [\fIFILES\fR] 
 .SH DESCRIPTION
 Create a new archive
 .SH OPTIONS
 .TP
 \fB\-f\fR, \fB\-\-format\fR \fI<FORMAT>\fR
-Archive format (required for stdout: gzip, xz, bz2, lz4, zst, br, snappy)
+Archive format (required for stdout; otherwise taken from the name)
 .br
 
 .br
@@ -36,6 +36,20 @@ zst: Zstandard compressed file
 br: Brotli compressed file
 .IP \(bu 2
 snappy: Snappy compressed file
+.IP \(bu 2
+tar.gz: Compressed TAR archive
+.IP \(bu 2
+tar.xz: Compressed TAR archive
+.IP \(bu 2
+tar.bz2: Compressed TAR archive
+.IP \(bu 2
+tar.zst: Compressed TAR archive
+.IP \(bu 2
+tar.lz4: Compressed TAR archive
+.IP \(bu 2
+tar.br: Compressed TAR archive
+.IP \(bu 2
+tar.sz: Compressed TAR archive
 .RE
 .TP
 \fB\-l\fR, \fB\-\-compression\fR \fI<COMPRESSION>\fR [default: normal]
@@ -58,6 +72,24 @@ best: Best compression
 \fB\-\-compress\-threshold\fR \fI<COMPRESS_THRESHOLD>\fR [default: 0]
 Files smaller than this (bytes) are stored, not compressed (ZIP only; 0 disables)
 .TP
+\fB\-X\fR, \fB\-\-exclude\fR \fI<GLOB>\fR
+Leave out files matching this pattern (glob; matched against the entry name and against the bare file name). Repeatable
+.TP
+\fB\-\-files\-from\fR \fI<FILE>\fR
+Read the names of the files to add from FILE ("\-" for stdin), one per line. They keep their directories, and a directory named here is added without its contents
+.TP
+\fB\-0\fR, \fB\-\-null\fR
+Names in \-\-files\-from end in NUL instead of a newline (for find \-print0)
+.TP
+\fB\-C\fR, \fB\-\-directory\fR \fI<DIR>\fR
+Look for the files in DIR; they are stored with their path relative to it
+.TP
+\fB\-\-prefix\fR \fI<PATH>\fR
+Put everything below PATH in the archive
+.TP
+\fB\-\-reproducible\fR
+Make the result depend on names and contents only: entries in name order, times from SOURCE_DATE_EPOCH or 1980\-01\-01, permissions 0644/0755
+.TP
 \fB\-v\fR, \fB\-\-verbose\fR
 Verbose output
 .TP
@@ -74,6 +106,6 @@ Print version
 Output archive file (use "\-" for stdout)
 .TP
 [\fIFILES\fR]
-Files to add to the archive
+Files to add to the archive. For .epub, .od? and .asice, the contents of a single directory go to the top level
 .SH VERSION
-v0.4.2
+v0.4.3

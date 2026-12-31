@@ -5,21 +5,38 @@ use super::super::encryption::{
     AesExtraField, PASSWORD_VERIFICATION_LEN, WINZIP_AUTH_CODE_LEN, ZipAesDecryptor,
 };
 use super::super::name_codec;
+use super::directory;
+use super::metadata::{DosDateTime, ZipEntryRecord};
 use super::types::{
     CENTRAL_DIR_HEADER_SIG, CompressionMethod, DataDescriptor, END_OF_CENTRAL_DIR_SIG,
-    FLAG_DATA_DESCRIPTOR, FLAG_EFS, LOCAL_FILE_HEADER_SIG, LocalFileHeader,
-    ZIP64_END_OF_CENTRAL_DIR_LOCATOR_SIG, ZIP64_EXTRA_FIELD_ID, ZIP64_MARKER_32, append_entry_meta,
-    dos_date_time_to_system_time, entry_dos_mtime, entry_gp_flags, get_entry_aes_encryption_info,
-    is_entry_encrypted, is_entry_traditional_encrypted,
+    FLAG_DATA_DESCRIPTOR, FLAG_EFS, LOCAL_FILE_HEADER_SIG, LocalFileHeader, METHOD_AES_ENCRYPTED,
+    ZIP64_EXTRA_FIELD_ID, ZIP64_MARKER_32, append_entry_meta, dos_date_time_to_system_time,
+    entry_dos_mtime, entry_gp_flags, get_entry_aes_encryption_info, is_entry_encrypted,
+    is_entry_traditional_encrypted,
 };
 use crate::lenient::{LenientWarning, LenientWarningKind};
 use oxiarc_core::entry::CompressionMethod as CoreMethod;
 use oxiarc_core::error::{OxiArcError, Result};
 use oxiarc_core::progress::ProgressHandle;
 use oxiarc_core::{Crc32, Entry, EntryType, FileAttributes};
-use oxiarc_deflate::inflate;
+use oxiarc_deflate::{InflateStream, inflate};
 use oxiarc_lzma::{LzmaProperties, decompress_raw as lzma_decompress_raw};
 use std::io::{Cursor, Read, Seek, SeekFrom};
+
+/// Longest symbolic-link target read when an archive is opened (`PATH_MAX`
+/// on Linux). A longer one is reported as a link without a target.
+const MAX_LINK_TARGET: u64 = 4096;
+
+/// What opening an archive yields.
+#[derive(Default)]
+struct Directory {
+    entries: Vec<Entry>,
+    raw_names: Vec<Vec<u8>>,
+    records: Vec<ZipEntryRecord>,
+    base_offset: u64,
+    prefix_len: u64,
+    comment: Vec<u8>,
+}
 
 /// ZIP archive reader.
 pub struct ZipReader<R: Read + Seek> {
@@ -28,6 +45,15 @@ pub struct ZipReader<R: Read + Seek> {
     /// Raw (undecoded) name bytes of each entry, index-aligned with
     /// [`ZipReader::entries`]. Exposed via [`ZipReader::entry_name_bytes`].
     raw_names: Vec<Vec<u8>>,
+    /// Central-directory metadata, index-aligned with
+    /// [`ZipReader::entries`]. Exposed via [`ZipReader::record`].
+    records: Vec<ZipEntryRecord>,
+    /// Amount every stored offset had to be shifted by.
+    base_offset: u64,
+    /// Number of bytes in front of the archive's first local header.
+    prefix_len: u64,
+    /// Archive comment as stored.
+    comment: Vec<u8>,
     progress: Option<ProgressHandle>,
     /// Monotonic counter for entries extracted (used with progress callbacks).
     extract_index: u64,
@@ -43,16 +69,51 @@ pub struct ZipReader<R: Read + Seek> {
 impl<R: Read + Seek> ZipReader<R> {
     /// Create a new ZIP reader.
     pub fn new(mut reader: R) -> Result<Self> {
-        let (entries, raw_names) = Self::read_entries(&mut reader)?;
+        let Directory {
+            mut entries,
+            raw_names,
+            records,
+            base_offset,
+            prefix_len,
+            comment,
+        } = Self::read_entries(&mut reader)?;
+        for (entry, record) in entries.iter_mut().zip(&records) {
+            if record.is_symlink() {
+                entry.entry_type = EntryType::Symlink;
+                entry.link_target = Self::read_link_target(&mut reader, entry, record);
+            }
+        }
         Ok(Self {
             reader,
             entries,
             raw_names,
+            records,
+            base_offset,
+            prefix_len,
+            comment,
             progress: None,
             extract_index: 0,
             lenient: false,
             warnings: Vec::new(),
         })
+    }
+
+    /// Borrow the underlying reader.
+    pub fn get_ref(&self) -> &R {
+        &self.reader
+    }
+
+    /// Mutably borrow the underlying reader, e.g. to stream an entry's data
+    /// directly: seek to [`Entry::offset`] and read
+    /// [`Entry::compressed_size`] bytes. Its position is unspecified
+    /// afterwards; every `extract*` call seeks before reading.
+    pub fn get_mut(&mut self) -> &mut R {
+        &mut self.reader
+    }
+
+    /// Consume the archive, returning the underlying reader.
+    pub fn into_inner(self) -> R {
+        self.reader
     }
 
     /// Attach a progress handle to this reader.
@@ -131,149 +192,126 @@ impl<R: Read + Seek> ZipReader<R> {
         core::hint::black_box(diff) == 0
     }
 
-    /// Read all entries from the archive, together with the raw
-    /// (undecoded) name bytes of each entry.
-    /// Uses the central directory for accurate metadata (handles data descriptors).
-    fn read_entries(reader: &mut R) -> Result<(Vec<Entry>, Vec<Vec<u8>>)> {
-        // Try to find and read from central directory first
-        if let Ok(result) = Self::read_from_central_directory(reader) {
-            return Ok(result);
-        }
+    /// The central-directory metadata of the entry at `index`.
+    ///
+    /// Carries what [`Entry`] has no room for: the host system, both
+    /// attribute words, raw name and comment bytes, the extra field and the
+    /// timestamps. `None` when `index` is out of bounds.
+    ///
+    /// ```
+    /// use oxiarc_archive::zip::{ZipReader, ZipWriter};
+    /// use std::io::Cursor;
+    ///
+    /// let mut w = ZipWriter::new(Vec::new());
+    /// w.add_file("a.txt", b"hello")?;
+    /// let r = ZipReader::new(Cursor::new(w.into_inner()?))?;
+    /// let record = r.record(0).expect("one entry");
+    /// assert_eq!(record.host_system(), 3);
+    /// assert_eq!(record.unix_mode(), Some(0o100644));
+    /// # Ok::<(), oxiarc_core::error::OxiArcError>(())
+    /// ```
+    pub fn record(&self, index: usize) -> Option<&ZipEntryRecord> {
+        self.records.get(index)
+    }
 
-        // Fall back to scanning local headers
-        Self::read_from_local_headers(reader)
+    /// How far the offsets stored in the archive are off, because something
+    /// was prepended to it after it was written. Zero for an ordinary file.
+    pub fn base_offset(&self) -> u64 {
+        self.base_offset
+    }
+
+    /// Number of bytes in front of the first local header: a
+    /// self-extractor stub, or a whole other archive. This can be non-zero
+    /// while [`ZipReader::base_offset`] is zero, when the offsets were
+    /// adjusted for the prefix.
+    pub fn prefix_len(&self) -> u64 {
+        self.prefix_len
+    }
+
+    /// The archive comment, exactly as stored.
+    pub fn comment_bytes(&self) -> &[u8] {
+        &self.comment
+    }
+
+    /// Read the raw extra field of the *local* header of the entry at
+    /// `index`. It can differ from the central one: Info-ZIP, for example,
+    /// stores the access time only here.
+    pub fn local_extra(&mut self, index: usize) -> Result<Vec<u8>> {
+        let start = self
+            .records
+            .get(index)
+            .ok_or_else(|| OxiArcError::entry_not_found(format!("#{index}")))?
+            .local_header_offset;
+        self.reader.seek(SeekFrom::Start(start))?;
+        let mut fixed = [0u8; 30];
+        self.reader.read_exact(&mut fixed)?;
+        if fixed[..4] != LOCAL_FILE_HEADER_SIG.to_le_bytes() {
+            return Err(OxiArcError::invalid_magic(
+                LOCAL_FILE_HEADER_SIG.to_le_bytes().to_vec(),
+                fixed[..4].to_vec(),
+            ));
+        }
+        let name_len = i64::from(u16::from_le_bytes([fixed[26], fixed[27]]));
+        let extra_len = usize::from(u16::from_le_bytes([fixed[28], fixed[29]]));
+        self.reader.seek(SeekFrom::Current(name_len))?;
+        Self::read_bounded(&mut self.reader, extra_len)
+    }
+
+    /// Read the target of a symbolic link. Links are stored as small files
+    /// whose content is the target, so an encrypted, oversized or damaged
+    /// one simply has no known target.
+    fn read_link_target(
+        reader: &mut R,
+        entry: &Entry,
+        record: &ZipEntryRecord,
+    ) -> Option<std::path::PathBuf> {
+        if record.is_encrypted()
+            || entry.size > MAX_LINK_TARGET
+            || entry.compressed_size > 2 * MAX_LINK_TARGET
+        {
+            return None;
+        }
+        reader.seek(SeekFrom::Start(entry.offset)).ok()?;
+        let compressed = Self::read_bounded(reader, entry.compressed_size as usize).ok()?;
+        let content =
+            Self::decode(&entry.method, compressed, entry.size, Some(MAX_LINK_TARGET)).ok()?;
+        if content.is_empty()
+            || entry
+                .crc32
+                .is_some_and(|crc| Crc32::compute(&content) != crc)
+        {
+            return None;
+        }
+        Some(name_codec::decode_zip_text(&content, record.is_utf8()).into())
+    }
+
+    /// Read all entries from the archive.
+    ///
+    /// The central directory is authoritative (it handles data
+    /// descriptors). Scanning the local headers is only a fallback for a
+    /// file that has no end-of-central-directory record at all, such as a
+    /// truncated download; an archive that has one which does not lead to a
+    /// readable directory is reported as damaged.
+    fn read_entries(reader: &mut R) -> Result<Directory> {
+        match directory::locate(reader)? {
+            Some(location) => Self::read_from_central_directory(reader, location),
+            None => Self::read_from_local_headers(reader),
+        }
     }
 
     /// Read entries from the central directory (preferred method).
-    fn read_from_central_directory(reader: &mut R) -> Result<(Vec<Entry>, Vec<Vec<u8>>)> {
-        // Find end of central directory record
+    fn read_from_central_directory(
+        reader: &mut R,
+        location: directory::Location,
+    ) -> Result<Directory> {
         let file_size = reader.seek(SeekFrom::End(0))?;
-
-        // Search for EOCD signature (max comment is 65535 bytes)
-        let search_start = file_size.saturating_sub(65535 + 22);
-        reader.seek(SeekFrom::Start(search_start))?;
-
-        let mut buf = vec![0u8; (file_size - search_start) as usize];
-        reader.read_exact(&mut buf)?;
-
-        // Find EOCD signature (backwards)
-        let eocd_sig = END_OF_CENTRAL_DIR_SIG.to_le_bytes();
-        let eocd_offset = buf
-            .windows(4)
-            .rposition(|w| w == eocd_sig)
-            .ok_or_else(|| OxiArcError::invalid_header("End of central directory not found"))?;
-
-        let eocd_pos = search_start + eocd_offset as u64;
-
-        // Check for Zip64 EOCD locator
-        let (cd_offset, cd_size, total_entries) = if eocd_pos >= 20 {
-            reader.seek(SeekFrom::Start(eocd_pos - 20))?;
-            let mut locator_buf = [0u8; 20];
-            reader.read_exact(&mut locator_buf)?;
-
-            let locator_sig = u32::from_le_bytes([
-                locator_buf[0],
-                locator_buf[1],
-                locator_buf[2],
-                locator_buf[3],
-            ]);
-
-            if locator_sig == ZIP64_END_OF_CENTRAL_DIR_LOCATOR_SIG {
-                // The Zip64 EOCD locator records the total number of disks
-                // (bytes 16-19). A single-file archive has exactly one disk;
-                // anything else is a spanned/multi-volume set this reader
-                // cannot reassemble.
-                let total_disks = u32::from_le_bytes([
-                    locator_buf[16],
-                    locator_buf[17],
-                    locator_buf[18],
-                    locator_buf[19],
-                ]);
-                if total_disks > 1 {
-                    return Err(OxiArcError::unsupported_method(
-                        "multi-volume/spanned ZIP archives",
-                    ));
-                }
-
-                // Zip64 EOCD locator found
-                let zip64_eocd_offset = u64::from_le_bytes([
-                    locator_buf[8],
-                    locator_buf[9],
-                    locator_buf[10],
-                    locator_buf[11],
-                    locator_buf[12],
-                    locator_buf[13],
-                    locator_buf[14],
-                    locator_buf[15],
-                ]);
-
-                // Read Zip64 EOCD
-                reader.seek(SeekFrom::Start(zip64_eocd_offset))?;
-                let mut zip64_eocd = [0u8; 56];
-                reader.read_exact(&mut zip64_eocd)?;
-
-                // Reject spanned archives: "number of this disk" (bytes 16-19)
-                // and "disk with the start of the central directory"
-                // (bytes 20-23) must both be zero for a single-file archive.
-                let zip64_this_disk = u32::from_le_bytes([
-                    zip64_eocd[16],
-                    zip64_eocd[17],
-                    zip64_eocd[18],
-                    zip64_eocd[19],
-                ]);
-                let zip64_disk_with_cd = u32::from_le_bytes([
-                    zip64_eocd[20],
-                    zip64_eocd[21],
-                    zip64_eocd[22],
-                    zip64_eocd[23],
-                ]);
-                if zip64_this_disk != 0 || zip64_disk_with_cd != 0 {
-                    return Err(OxiArcError::unsupported_method(
-                        "multi-volume/spanned ZIP archives",
-                    ));
-                }
-
-                let entries_count = u64::from_le_bytes([
-                    zip64_eocd[32],
-                    zip64_eocd[33],
-                    zip64_eocd[34],
-                    zip64_eocd[35],
-                    zip64_eocd[36],
-                    zip64_eocd[37],
-                    zip64_eocd[38],
-                    zip64_eocd[39],
-                ]);
-
-                let cd_size_64 = u64::from_le_bytes([
-                    zip64_eocd[40],
-                    zip64_eocd[41],
-                    zip64_eocd[42],
-                    zip64_eocd[43],
-                    zip64_eocd[44],
-                    zip64_eocd[45],
-                    zip64_eocd[46],
-                    zip64_eocd[47],
-                ]);
-
-                let cd_offset_64 = u64::from_le_bytes([
-                    zip64_eocd[48],
-                    zip64_eocd[49],
-                    zip64_eocd[50],
-                    zip64_eocd[51],
-                    zip64_eocd[52],
-                    zip64_eocd[53],
-                    zip64_eocd[54],
-                    zip64_eocd[55],
-                ]);
-
-                (cd_offset_64, cd_size_64, entries_count)
-            } else {
-                // Standard EOCD
-                Self::parse_standard_eocd(&buf[eocd_offset..])?
-            }
-        } else {
-            Self::parse_standard_eocd(&buf[eocd_offset..])?
-        };
+        let directory::Location {
+            directory_start,
+            total_entries,
+            base,
+            comment,
+            ..
+        } = location;
 
         // Bound the declared entry count against the physical archive size
         // before allocating. Each central-directory record is at least 46
@@ -284,7 +322,7 @@ impl<R: Read + Seek> ZipReader<R> {
         let max_plausible_entries = file_size / 46 + 1;
         if total_entries > max_plausible_entries {
             return Err(OxiArcError::corrupted(
-                cd_offset,
+                directory_start,
                 format!(
                     "central directory declares {total_entries} entries but a \
                      {file_size}-byte archive can hold at most {max_plausible_entries}"
@@ -293,64 +331,47 @@ impl<R: Read + Seek> ZipReader<R> {
         }
 
         // Read central directory entries
-        reader.seek(SeekFrom::Start(cd_offset))?;
+        reader.seek(SeekFrom::Start(directory_start))?;
         let capacity = total_entries as usize;
-        let mut entries: Vec<Entry> = Vec::new();
-        entries.try_reserve(capacity).map_err(|_| {
+        let mut result = Directory {
+            base_offset: base,
+            prefix_len: directory_start,
+            comment,
+            ..Directory::default()
+        };
+        let reserve_error = |_| {
             OxiArcError::corrupted(
-                cd_offset,
+                directory_start,
                 format!("failed to reserve capacity for {capacity} central-directory entries"),
             )
-        })?;
-        let mut raw_names: Vec<Vec<u8>> = Vec::new();
-        raw_names.try_reserve(capacity).map_err(|_| {
-            OxiArcError::corrupted(
-                cd_offset,
-                format!("failed to reserve capacity for {capacity} central-directory names"),
-            )
-        })?;
+        };
+        result
+            .entries
+            .try_reserve(capacity)
+            .map_err(reserve_error)?;
+        result
+            .raw_names
+            .try_reserve(capacity)
+            .map_err(reserve_error)?;
+        result
+            .records
+            .try_reserve(capacity)
+            .map_err(reserve_error)?;
 
         for _ in 0..total_entries {
-            let (entry, raw_name) = Self::read_central_dir_entry(reader)?;
-            entries.push(entry);
-            raw_names.push(raw_name);
+            let (entry, record) = Self::read_central_dir_entry(reader, base)?;
+            result.prefix_len = result.prefix_len.min(record.local_header_offset);
+            result.entries.push(entry);
+            result.raw_names.push(record.name.clone());
+            result.records.push(record);
         }
 
-        // Validate we consumed the expected amount
-        let _expected_end = cd_offset + cd_size;
-
-        Ok((entries, raw_names))
+        Ok(result)
     }
 
-    /// Parse standard EOCD record.
-    fn parse_standard_eocd(buf: &[u8]) -> Result<(u64, u64, u64)> {
-        if buf.len() < 22 {
-            return Err(OxiArcError::invalid_header("EOCD too short"));
-        }
-
-        // Reject multi-volume / spanned archives. In a single-file archive the
-        // "number of this disk" (bytes 4-5) and "disk where the central
-        // directory starts" (bytes 6-7) are both zero. Any nonzero value means
-        // the archive is split across several volumes (e.g. `.z01` + `.zip`),
-        // which this reader cannot reassemble.
-        let number_of_this_disk = u16::from_le_bytes([buf[4], buf[5]]);
-        let disk_with_cd_start = u16::from_le_bytes([buf[6], buf[7]]);
-        if number_of_this_disk != 0 || disk_with_cd_start != 0 {
-            return Err(OxiArcError::unsupported_method(
-                "multi-volume/spanned ZIP archives",
-            ));
-        }
-
-        let total_entries = u16::from_le_bytes([buf[10], buf[11]]) as u64;
-        let cd_size = u32::from_le_bytes([buf[12], buf[13], buf[14], buf[15]]) as u64;
-        let cd_offset = u32::from_le_bytes([buf[16], buf[17], buf[18], buf[19]]) as u64;
-
-        Ok((cd_offset, cd_size, total_entries))
-    }
-
-    /// Read a single central directory entry, returning the entry and its
-    /// raw (undecoded) name bytes.
-    fn read_central_dir_entry(reader: &mut R) -> Result<(Entry, Vec<u8>)> {
+    /// Read a single central directory entry. `base` is added to the
+    /// stored local-header offset.
+    fn read_central_dir_entry(reader: &mut R, base: u64) -> Result<(Entry, ZipEntryRecord)> {
         let mut buf = [0u8; 46];
         reader.read_exact(&mut buf)?;
 
@@ -373,6 +394,20 @@ impl<R: Read + Seek> ZipReader<R> {
         let extra_len = u16::from_le_bytes([buf[30], buf[31]]) as usize;
         let comment_len = u16::from_le_bytes([buf[32], buf[33]]) as usize;
         let local_header_offset = u32::from_le_bytes([buf[42], buf[43], buf[44], buf[45]]);
+        // "Version made by" high byte = host system; external attributes
+        // carry Unix mode bits in their high half when that host is Unix (3)
+        // or macOS/Darwin (19), and the DOS attribute byte in the low byte.
+        let host_system = buf[5];
+        let external_attr = u32::from_le_bytes([buf[38], buf[39], buf[40], buf[41]]);
+        let attributes = FileAttributes {
+            unix_mode: if matches!(host_system, 3 | 19) && external_attr >> 16 != 0 {
+                Some(external_attr >> 16)
+            } else {
+                None
+            },
+            dos_attributes: Some((external_attr & 0xff) as u8),
+            ..FileAttributes::default()
+        };
 
         // Read variable-length fields. Names (and comments) are decoded
         // with the EFS-aware chain (strict UTF-8 -> Shift_JIS -> injective
@@ -464,7 +499,13 @@ impl<R: Read + Seek> ZipReader<R> {
         // Calculate actual sizes and offset
         let actual_uncompressed = uncompressed_size_64.unwrap_or(uncompressed_size as u64);
         let actual_compressed = compressed_size_64.unwrap_or(compressed_size as u64);
-        let actual_header_offset = local_header_offset_64.unwrap_or(local_header_offset as u64);
+        let actual_header_offset = local_header_offset_64
+            .unwrap_or(local_header_offset as u64)
+            .checked_add(base)
+            .filter(|offset| *offset <= u64::MAX / 2)
+            .ok_or_else(|| {
+                OxiArcError::invalid_header("the local header offset is out of range")
+            })?;
 
         // Calculate data offset by reading local header length
         // Local header: 30 bytes fixed + filename_len + extra_len
@@ -494,6 +535,26 @@ impl<R: Read + Seek> ZipReader<R> {
         let mut entry_extra = extra.clone();
         append_entry_meta(&mut entry_extra, flags, mtime);
 
+        let record = ZipEntryRecord {
+            name: filename_bytes,
+            version_made_by: u16::from_le_bytes([buf[4], buf[5]]),
+            version_needed: u16::from_le_bytes([buf[6], buf[7]]),
+            flags,
+            method: u16::from_le_bytes([buf[10], buf[11]]),
+            dos_time: DosDateTime {
+                date: mdate,
+                time: mtime,
+            },
+            crc32,
+            compressed_size: actual_compressed,
+            uncompressed_size: actual_uncompressed,
+            internal_attributes: u16::from_le_bytes([buf[36], buf[37]]),
+            external_attributes: external_attr,
+            extra,
+            comment: comment_bytes,
+            local_header_offset: actual_header_offset,
+        };
+
         let entry = Entry {
             name: filename,
             entry_type,
@@ -503,7 +564,7 @@ impl<R: Read + Seek> ZipReader<R> {
             modified: Some(modified),
             created: None,
             accessed: None,
-            attributes: FileAttributes::default(),
+            attributes,
             crc32: Some(crc32),
             comment: if comment.is_empty() {
                 None
@@ -515,13 +576,12 @@ impl<R: Read + Seek> ZipReader<R> {
             extra: entry_extra,
         };
 
-        Ok((entry, filename_bytes))
+        Ok((entry, record))
     }
 
     /// Read entries from local headers (fallback, doesn't handle data descriptors well).
-    fn read_from_local_headers(reader: &mut R) -> Result<(Vec<Entry>, Vec<Vec<u8>>)> {
-        let mut entries = Vec::new();
-        let mut raw_names = Vec::new();
+    fn read_from_local_headers(reader: &mut R) -> Result<Directory> {
+        let mut result = Directory::default();
 
         // Start from beginning
         reader.seek(SeekFrom::Start(0))?;
@@ -569,8 +629,29 @@ impl<R: Read + Seek> ZipReader<R> {
                     }
                 }
 
-                entries.push(header.to_entry());
-                raw_names.push(header.filename_raw);
+                // A local header knows neither the host nor the
+                // attributes, so the record claims the MS-DOS host.
+                result.entries.push(header.to_entry());
+                result.raw_names.push(header.filename_raw.clone());
+                result.records.push(ZipEntryRecord {
+                    version_made_by: header.version_needed & 0xFF,
+                    version_needed: header.version_needed,
+                    flags: header.flags,
+                    method: header.method.to_u16(),
+                    dos_time: DosDateTime {
+                        date: header.mdate,
+                        time: header.mtime,
+                    },
+                    crc32: header.crc32,
+                    compressed_size,
+                    uncompressed_size: header.actual_uncompressed_size(),
+                    internal_attributes: 0,
+                    external_attributes: 0,
+                    extra: header.extra.clone(),
+                    comment: Vec::new(),
+                    local_header_offset: pos,
+                    name: header.filename_raw,
+                });
             } else if signature == CENTRAL_DIR_HEADER_SIG || signature == END_OF_CENTRAL_DIR_SIG {
                 // Reached central directory, stop
                 break;
@@ -580,7 +661,7 @@ impl<R: Read + Seek> ZipReader<R> {
             }
         }
 
-        Ok((entries, raw_names))
+        Ok(result)
     }
 
     /// Get the list of entries.
@@ -610,11 +691,90 @@ impl<R: Read + Seek> ZipReader<R> {
     pub fn extract(&mut self, entry: &Entry) -> Result<Vec<u8>> {
         let entry_index = self.extract_index;
         self.extract_index += 1;
-        self.extract_impl(entry, entry_index)
+        self.extract_impl(entry, entry_index, None)
+    }
+
+    /// Extract an entry, refusing to produce more than `max_output` bytes.
+    ///
+    /// The bound applies to the bytes actually decoded, not to the size the
+    /// headers declare, so an archive that lies about its sizes is stopped
+    /// at the bound as well.
+    ///
+    /// # Errors
+    ///
+    /// [`OxiArcError::MemoryBudgetExceeded`] when the entry is larger, and
+    /// everything [`ZipReader::extract`] can return.
+    ///
+    /// ```
+    /// use oxiarc_archive::zip::{ZipReader, ZipWriter};
+    /// use std::io::Cursor;
+    ///
+    /// let mut w = ZipWriter::new(Vec::new());
+    /// w.add_file("zeros", &[0; 10_000])?;
+    /// let mut r = ZipReader::new(Cursor::new(w.into_inner()?))?;
+    /// let entry = r.entries()[0].clone();
+    /// assert!(r.extract_limited(&entry, 9_999).is_err());
+    /// assert_eq!(r.extract_limited(&entry, 10_000)?.len(), 10_000);
+    /// # Ok::<(), oxiarc_core::error::OxiArcError>(())
+    /// ```
+    pub fn extract_limited(&mut self, entry: &Entry, max_output: u64) -> Result<Vec<u8>> {
+        let entry_index = self.extract_index;
+        self.extract_index += 1;
+        self.extract_impl(entry, entry_index, Some(max_output))
+    }
+
+    /// Decompress one payload, optionally bounding its output.
+    fn decode(
+        method: &CoreMethod,
+        compressed: Vec<u8>,
+        size: u64,
+        limit: Option<u64>,
+    ) -> Result<Vec<u8>> {
+        let over = |requested: u64| {
+            OxiArcError::memory_budget_exceeded(
+                limit.map_or(usize::MAX, |l| usize::try_from(l).unwrap_or(usize::MAX)),
+                usize::try_from(requested).unwrap_or(usize::MAX),
+            )
+        };
+        let within = |len: u64| limit.is_none_or(|l| len <= l);
+        match method {
+            CoreMethod::Stored => {
+                let len = compressed.len() as u64;
+                if within(len) {
+                    Ok(compressed)
+                } else {
+                    Err(over(len))
+                }
+            }
+            CoreMethod::Deflate => match limit {
+                Some(limit) => InflateStream::new()
+                    .with_max_output(limit)
+                    .inflate_to_vec(&compressed),
+                None => inflate(&compressed),
+            },
+            CoreMethod::Lzma => {
+                if !within(size) {
+                    return Err(over(size));
+                }
+                if limit.is_some() && size == 0 {
+                    // The decoder treats a zero size as "until the end
+                    // marker", which is unbounded. The CRC check that
+                    // follows exposes a header that lied.
+                    return Ok(Vec::new());
+                }
+                Self::decompress_lzma(&compressed, size)
+            }
+            other => Err(OxiArcError::unsupported_method(format!("{other}"))),
+        }
     }
 
     /// Internal extract implementation that carries the entry index for progress reporting.
-    fn extract_impl(&mut self, entry: &Entry, entry_index: u64) -> Result<Vec<u8>> {
+    fn extract_impl(
+        &mut self,
+        entry: &Entry,
+        entry_index: u64,
+        limit: Option<u64>,
+    ) -> Result<Vec<u8>> {
         // Progress: notify about entry start
         if let Some(ref handle) = self.progress {
             handle.on_entry(&entry.name, entry_index);
@@ -628,12 +788,7 @@ impl<R: Read + Seek> ZipReader<R> {
         let compressed = Self::read_bounded(&mut self.reader, entry.compressed_size as usize)?;
 
         // Decompress based on method
-        let decompressed = match entry.method {
-            CoreMethod::Stored => compressed,
-            CoreMethod::Deflate => inflate(&compressed)?,
-            CoreMethod::Lzma => Self::decompress_lzma(&compressed, entry.size)?,
-            _ => return Err(OxiArcError::unsupported_method(format!("{}", entry.method))),
-        };
+        let decompressed = Self::decode(&entry.method, compressed, entry.size, limit)?;
 
         // Verify CRC
         if let Some(expected_crc) = entry.crc32 {
@@ -791,10 +946,22 @@ impl<R: Read + Seek> ZipReader<R> {
     /// - CRC verification fails
     /// - Decompression fails
     pub fn extract_with_password(&mut self, entry: &Entry, password: &[u8]) -> Result<Vec<u8>> {
+        self.extract_zip_crypto(entry, password, None)
+    }
+
+    fn extract_zip_crypto(
+        &mut self,
+        entry: &Entry,
+        password: &[u8],
+        limit: Option<u64>,
+    ) -> Result<Vec<u8>> {
         // Check if the entry is encrypted
         if !Self::is_encrypted(entry) {
             // Entry is not encrypted, use normal extraction
-            return self.extract(entry);
+            return match limit {
+                Some(limit) => self.extract_limited(entry, limit),
+                None => self.extract(entry),
+            };
         }
 
         // For encrypted entries, the data offset points to the start of the encrypted data
@@ -852,8 +1019,9 @@ impl<R: Read + Seek> ZipReader<R> {
 
         // Decompress based on method
         let decompressed = match entry.method {
-            CoreMethod::Stored => decrypted_compressed,
-            CoreMethod::Deflate => inflate(&decrypted_compressed)?,
+            CoreMethod::Stored | CoreMethod::Deflate => {
+                Self::decode(&entry.method, decrypted_compressed, entry.size, limit)?
+            }
             _ => return Err(OxiArcError::unsupported_method(format!("{}", entry.method))),
         };
 
@@ -888,6 +1056,15 @@ impl<R: Read + Seek> ZipReader<R> {
     /// - HMAC authentication fails
     /// - Decompression fails
     pub fn extract_with_password_aes(&mut self, entry: &Entry, password: &[u8]) -> Result<Vec<u8>> {
+        self.extract_aes(entry, password, None)
+    }
+
+    fn extract_aes(
+        &mut self,
+        entry: &Entry,
+        password: &[u8],
+        limit: Option<u64>,
+    ) -> Result<Vec<u8>> {
         // Get AES encryption info from extra field
         let aes_info = Self::get_aes_encryption_info(entry).ok_or_else(|| {
             OxiArcError::invalid_header("Entry does not contain AES encryption information")
@@ -957,8 +1134,8 @@ impl<R: Read + Seek> ZipReader<R> {
 
         // Decompress based on actual compression method (stored in AES extra field)
         let decompressed = match aes_info.compression_method {
-            0 => decrypted,            // Stored
-            8 => inflate(&decrypted)?, // Deflate
+            0 => Self::decode(&CoreMethod::Stored, decrypted, entry.size, limit)?,
+            8 => Self::decode(&CoreMethod::Deflate, decrypted, entry.size, limit)?,
             _ => {
                 return Err(OxiArcError::unsupported_method(format!(
                     "Compression method {} in AES-encrypted entry",
@@ -1009,5 +1186,28 @@ impl<R: Read + Seek> ZipReader<R> {
             // Not encrypted, use normal extraction
             self.extract(entry)
         }
+    }
+
+    /// [`ZipReader::extract_encrypted`] with the output bound of
+    /// [`ZipReader::extract_limited`].
+    pub fn extract_encrypted_limited(
+        &mut self,
+        entry: &Entry,
+        password: &[u8],
+        max_output: u64,
+    ) -> Result<Vec<u8>> {
+        if Self::get_aes_encryption_info(entry).is_some() {
+            self.extract_aes(entry, password, Some(max_output))
+        } else {
+            self.extract_zip_crypto(entry, password, Some(max_output))
+        }
+    }
+
+    /// Whether the entry at `index` needs a password, going by its flags or
+    /// its AES method number.
+    pub fn needs_password(&self, index: usize) -> bool {
+        self.records
+            .get(index)
+            .is_some_and(|r| r.is_encrypted() || r.method == METHOD_AES_ENCRYPTED)
     }
 }
